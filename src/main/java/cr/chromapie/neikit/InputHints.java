@@ -66,22 +66,40 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     }
     private GuiContainer screen;
     private KeyBinding sortKey;
+    private KeyBinding openKey;
 
-    void registerSortKey() {
+    void registerPreparationKeys() {
+        openKey = new KeyBinding("neikit.preparation.open", Keyboard.KEY_NONE, "key.categories.neikit");
+        ClientRegistry.registerKeyBinding(openKey);
         sortKey = new KeyBinding("neikit.preparation.sort", Keyboard.KEY_NONE, "key.categories.neikit");
         ClientRegistry.registerKeyBinding(sortKey);
         // Handle a bound recipe key before NEI's own recipe lookup. Unhandled keys pass through.
         GuiContainerManager.inputHandlers.addFirst(this);
     }
 
+    void pollOpenKey(Minecraft mc) {
+        if (openKey == null || !openKey.isPressed()) return;
+        // Consume queued repeats even when a screen is open so closing it cannot reopen it.
+        while (openKey.isPressed()) {}
+        if (mc.currentScreen == null && openKey.getKeyCode() != Keyboard.KEY_NONE) PreparationClient.open();
+    }
+
+    private boolean openFromContainer(GuiContainer gui, int code) {
+        return code != Keyboard.KEY_NONE && code == openKey.getKeyCode() && gui.mc.currentScreen == gui
+                && codechicken.nei.LayoutManager.getInputFocused() == null && PreparationClient.open();
+    }
+
     @Override
     public boolean keyTyped(GuiContainer gui, char key, int code) {
-        return code > 0 && code == sortKey.getKeyCode() && !Keyboard.isRepeatEvent() && sort(gui);
+        if (code <= 0 || Keyboard.isRepeatEvent()) return false;
+        return openFromContainer(gui, code) || code == sortKey.getKeyCode() && sort(gui);
     }
 
     @Override
     public boolean mouseClicked(GuiContainer gui, int x, int y, int button) {
-        return button >= 0 && sortKey.getKeyCode() < 0 && button - 100 == sortKey.getKeyCode() && sort(gui);
+        if (button < 0 || button >= 100) return false;
+        int code = button - 100;
+        return openFromContainer(gui, code) || code == sortKey.getKeyCode() && sort(gui);
     }
 
     private boolean sort(GuiContainer gui) {

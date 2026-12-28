@@ -86,7 +86,7 @@ public final class ClientTracker {
 
     private void register() {
         GuiContainerManager.addDrawHandler(InputHints.INSTANCE);
-        if (Preparation.enabled) InputHints.INSTANCE.registerSortKey();
+        if (Preparation.enabled) InputHints.INSTANCE.registerPreparationKeys();
         FMLCommonHandler.instance().bus().register(this);
         FMLCommonHandler.instance().bus().register(machineProbe);
         MinecraftForge.EVENT_BUS.register(this);
@@ -181,6 +181,7 @@ public final class ClientTracker {
             return;
         }
         Minecraft mc = Minecraft.getMinecraft();
+        InputHints.INSTANCE.pollOpenKey(mc);
         if (pendingScreen != null) {
             Runnable open = pendingScreen;
             pendingScreen = null;
