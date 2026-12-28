@@ -247,9 +247,22 @@ public final class MachineMarkerChecks {
         Plan.Step recipe = new Plan.Step(Plan.Status.READY, 1, "press", "", Collections.emptyList(),
                 Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
                 Arrays.asList(Collections.singletonList(inventory[12]), Collections.singletonList(inventory[11])), 0);
-        List<Integer> order = InputHints.order(inventory, Collections.singletonList(recipe));
+        List<Integer> order = InputHints.order(inventory, Collections.singletonList(recipe), new int[27]);
         check(order.size() == 27 && order.subList(0, 4).equals(Arrays.asList(3, 2, 0, 1)),
                 "Recipe inputs precede unrelated stacks and empty slots in the backpack");
+        inventory[12] = new ItemStack(Items.iron_ingot, 10);
+        int[] counts = new int[27];
+        order = InputHints.order(inventory, Collections.singletonList(recipe), counts);
+        check(order.size() == 27 && order.subList(0, 4).equals(Arrays.asList(3, 2, 0, 3))
+                && counts[0] == 1 && counts[3] == 9, "One craft uses one ingot and leaves nine behind");
+        inventory[11] = new ItemStack(Items.gold_ingot, 2);
+        order = InputHints.order(inventory, Arrays.asList(recipe, recipe), new int[27]);
+        check(order.subList(0, 6).equals(Arrays.asList(3, 2, 3, 2, 0, 3)),
+                "Each recipe receives a distinct group before the remainder");
+        for (int i = 9; i < 36; i++) if (inventory[i] == null) inventory[i] = new ItemStack(Items.apple);
+        order = InputHints.order(inventory, Collections.singletonList(recipe), counts);
+        check(order.size() == 27 && counts[0] == 10 && counts[1] == 2,
+                "A full backpack keeps whole stacks when there is no space to split");
     }
 
     private static void checkMachineBatches() {
@@ -295,6 +308,19 @@ public final class MachineMarkerChecks {
         Plan plan = new PlanSolver(chain, Collections.emptySet()).calculate(carried, new ItemStackAmount());
         check(plan.focusedBatch.size() == 2 && plan.focusedBatch.get(0) == plan.focusedStep(),
                 "Sorting groups both grinders while the marker tracks a single recipe");
+        inventory[9] = new ItemStack(Items.iron_ingot, 10);
+        inventory[10] = new ItemStack(Items.gold_ingot, 10);
+        int[] counts = new int[27];
+        InputHints.order(inventory, plan.focusedBatch, counts);
+        check(counts[0] == 1 && counts[1] == 1 && counts[2] == 9 && counts[3] == 9,
+                "Sorting takes one round per recipe regardless of planned multipliers");
+        chain.clear();
+        addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.diamond), 4,
+                new ItemStack(Items.iron_ingot, 3));
+        addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.paper), 2, new ItemStack(Items.coal));
+        plan = new PlanSolver(chain, Collections.emptySet()).calculate(carried, new ItemStackAmount());
+        InputHints.order(inventory, plan.focusedBatch, counts);
+        check(counts[0] == 3 && counts[1] == 7, "Use the three-item recipe factor rather than its four planned rounds");
     }
 
     private static void checkRecipeBatches() {

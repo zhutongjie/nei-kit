@@ -69,11 +69,26 @@ public final class PreparationLayoutChecks {
         order[0] = 3;
         order[3] = 0;
         ItemStack[] expected = Arrays.copyOfRange(backpack, 9, 36);
-        check(StockMoves.reorder(backpack, order, expected)
+        check(StockMoves.reorder(backpack, order, expected, null)
                 && backpack[9] == expected[3] && backpack[12] == null && backpack[0].getItem() == Items.stick,
                 "Recipe sort moves the main inventory while leaving the hotbar intact");
-        check(!StockMoves.reorder(backpack, order, expected),
+        check(!StockMoves.reorder(backpack, order, expected, null),
                 "Stale inventory snapshots cannot reorder a changed backpack");
+        backpack[9].stackSize = 10;
+        expected = Arrays.copyOfRange(backpack, 9, 36);
+        order[0] = 0;
+        int[] counts = new int[27];
+        counts[0] = 1;
+        counts[3] = 10;
+        check(!StockMoves.reorder(backpack, order, expected, counts) && backpack[9].stackSize == 10,
+                "Reject extra items without changing the backpack");
+        counts[3] = 8;
+        check(!StockMoves.reorder(backpack, order, expected, counts) && backpack[9].stackSize == 10,
+                "Reject lost items without changing the backpack");
+        counts[3] = 9;
+        check(StockMoves.reorder(backpack, order, expected, counts) && backpack[9].stackSize == 1
+                && backpack[12].stackSize == 9 && backpack[9] != backpack[12] && expected[0].stackSize == 10,
+                "Split the server stack into independent pieces without touching the source snapshot");
         ItemStack iron = new ItemStack(Items.iron_ingot);
         ItemStack coal = new ItemStack(Items.coal);
         List<ItemStack> request = Arrays.asList(iron, coal);

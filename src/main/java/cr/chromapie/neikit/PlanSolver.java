@@ -273,14 +273,24 @@ final class PlanSolver extends RecipeChainMath {
     private List<List<ItemStack>> sortInputs(RecipeId recipe) {
         List<List<ItemStack>> inputs = new ArrayList<>();
         for (MachineReadiness.OrderedInput input : orderedInputs(recipe)) {
-            if (input.item != null) inputs.add(input.alternatives);
+            if (input.item != null) inputs.add(sortVariants(input.alternatives, input.perCraft));
         }
         if (inputs.isEmpty()) {
             for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-                inputs.add(new ArrayList<>(input.permutations.values()));
+                inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor)));
             }
         }
         return inputs;
+    }
+
+    private static List<ItemStack> sortVariants(Iterable<ItemStack> variants, long amount) {
+        List<ItemStack> copies = new ArrayList<>();
+        for (ItemStack variant : variants) {
+            ItemStack stack = variant.copy();
+            stack.stackSize = (int) Math.max(1, Math.min(Integer.MAX_VALUE, amount));
+            copies.add(stack);
+        }
+        return copies;
     }
 
     private List<MachineReadiness.OrderedInput> orderedInputs(RecipeId recipe) {

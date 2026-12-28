@@ -79,11 +79,13 @@ public final class PreparationNetwork {
     public static final class SortInventory implements IPacket {
         private int window;
         private final int[] order = new int[27];
+        private int[] counts;
         private final ItemStack[] expected = new ItemStack[27];
 
         public SortInventory() {}
 
-        SortInventory(int window, List<Integer> indices, ItemStack[] inventory) {
+        SortInventory(int window, List<Integer> indices, int[] counts, ItemStack[] inventory) {
+            this.counts = counts;
             this.window = window;
             for (int i = 0; i < order.length; i++) {
                 order[i] = indices.get(i);
@@ -98,6 +100,7 @@ public final class PreparationNetwork {
                 buf.writeByte(order[i]);
                 buf.writeItemStackToBuffer(expected[i]);
             }
+            if (counts != null) for (int count : counts) buf.writeInt(count);
         }
 
         @Override
@@ -107,6 +110,11 @@ public final class PreparationNetwork {
                 order[i] = buf.readUnsignedByte();
                 expected[i] = buf.readItemStackFromBuffer();
             }
+            // Older clients only send a permutation.
+            if (buf.isReadable()) {
+                counts = new int[27];
+                for (int i = 0; i < counts.length; i++) counts[i] = buf.readInt();
+            }
         }
 
         @Override
@@ -115,7 +123,7 @@ public final class PreparationNetwork {
             Container container = player.openContainer;
             if (container.windowId != window || !player.isEntityAlive() || player.inventory.getItemStack() != null
                     || !container.canInteractWith(player) || !container.isPlayerNotUsingContainer(player)) return null;
-            if (StockMoves.reorder(player.inventory.mainInventory, order, expected)) {
+            if (StockMoves.reorder(player.inventory.mainInventory, order, expected, counts)) {
                 player.inventory.markDirty();
                 container.detectAndSendChanges();
             }

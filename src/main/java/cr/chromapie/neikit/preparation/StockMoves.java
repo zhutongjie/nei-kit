@@ -133,17 +133,33 @@ public final class StockMoves {
         if (stack.stackSize > 0) dropOverflow(player, stack);
     }
 
-    static boolean reorder(ItemStack[] inventory, int[] order, ItemStack[] expected) {
-        if (order.length != 27 || expected.length != 27 || inventory.length < 36) return false;
-        boolean[] used = new boolean[27];
+    static boolean reorder(ItemStack[] inventory, int[] order, ItemStack[] expected, int[] counts) {
+        if (order.length != 27 || expected.length != 27 || inventory.length < 36
+                || counts != null && counts.length != 27) return false;
+        int[] left = new int[27];
+        ItemStack[] sorted = new ItemStack[27];
+        for (int i = 0; i < left.length; i++) {
+            ItemStack stack = inventory[9 + i];
+            if (!ItemStack.areItemStacksEqual(stack, expected[i])) return false;
+            if (stack != null) left[i] = stack.stackSize;
+        }
         for (int i = 0; i < order.length; i++) {
             int source = order[i];
-            if (source < 0 || source >= used.length || used[source]
-                    || !ItemStack.areItemStacksEqual(inventory[9 + i], expected[i])) return false;
-            used[source] = true;
+            if (source < 0 || source >= left.length) return false;
+            ItemStack original = inventory[9 + source];
+            if (original == null) {
+                if (counts != null && counts[i] != 0) return false;
+                continue;
+            }
+            int count = counts == null ? original.stackSize : counts[i];
+            if (count <= 0 || count > left[source]) return false;
+            left[source] -= count;
+            sorted[i] = count == original.stackSize ? original : original.copy();
+            sorted[i].stackSize = count;
         }
-        ItemStack[] snapshot = inventory.clone();
-        for (int i = 0; i < order.length; i++) inventory[9 + i] = snapshot[9 + order[i]];
+        // Commit only after every source stack has been accounted for exactly.
+        for (int remaining : left) if (remaining != 0) return false;
+        System.arraycopy(sorted, 0, inventory, 9, sorted.length);
         return true;
     }
 }

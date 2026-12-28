@@ -348,9 +348,9 @@ public final class PreparationClient {
         return gui;
     }
 
-    public static void sortInventory(GuiContainer gui, List<Integer> order) {
+    public static void sortInventory(GuiContainer gui, List<Integer> order, int[] counts) {
         if (!available() || gui.mc.thePlayer.inventory.getItemStack() != null) return;
-        if (!PreparationNetwork.send(new PreparationNetwork.SortInventory(gui.inventorySlots.windowId, order,
+        if (!PreparationNetwork.send(new PreparationNetwork.SortInventory(gui.inventorySlots.windowId, order, counts,
                 gui.mc.thePlayer.inventory.mainInventory))) oversizedRequest(gui.mc);
     }
 

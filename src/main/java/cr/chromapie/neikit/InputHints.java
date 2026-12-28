@@ -120,30 +120,51 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                     .filter(step -> matching == null || !matching.focusedBatch.contains(step)).forEach(steps::add);
         }
         if (steps.isEmpty()) return false;
-        PreparationClient.sortInventory(gui, order(gui.mc.thePlayer.inventory.mainInventory, steps));
+        int[] counts = new int[27];
+        PreparationClient.sortInventory(gui, order(gui.mc.thePlayer.inventory.mainInventory, steps, counts), counts);
         return true;
     }
 
-    static List<Integer> order(ItemStack[] inventory, List<Plan.Step> steps) {
+    static List<Integer> order(ItemStack[] inventory, List<Plan.Step> steps, int[] counts) {
         List<Integer> indices = new ArrayList<>();
-        for (int i = 0; i < 27; i++) indices.add(i);
-        List<List<ItemStack>> inputs = new ArrayList<>();
-        for (Plan.Step step : steps) inputs.addAll(step.sortInputs);
-        int[] ranks = new int[27];
-        for (int i = 0; i < ranks.length; i++) {
+        List<Integer> empty = new ArrayList<>();
+        int[] left = new int[27];
+        for (int i = 0; i < left.length; i++) {
             ItemStack stack = inventory[i + 9];
-            ranks[i] = stack == null ? inputs.size() + 1 : inputs.size();
-            if (stack == null) continue;
-            for (int j = 0; j < inputs.size(); j++) {
-                if (inputs.get(j).stream().anyMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) {
-                    ranks[i] = j;
-                    break;
+            if (stack == null) empty.add(i);
+            else left[i] = stack.stackSize;
+        }
+        int free = empty.size();
+        for (Plan.Step step : steps) {
+            for (List<ItemStack> variants : step.sortInputs) {
+                if (variants.isEmpty()) continue;
+                int needed = variants.get(0).stackSize;
+                for (int i = 0; i < left.length && needed > 0; i++) {
+                    if (left[i] == 0) continue;
+                    ItemStack stack = inventory[i + 9];
+                    if (variants.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) continue;
+                    int take = Math.min(needed, left[i]);
+                    // Each extra piece must replace an empty slot, never another stack.
+                    if (take < left[i]) {
+                        if (free == 0) take = left[i];
+                        else free--;
+                    }
+                    counts[indices.size()] = take;
+                    indices.add(i);
+                    left[i] -= take;
+                    needed -= take;
                 }
             }
         }
-        indices.sort(java.util.Comparator.comparingInt(i -> ranks[i]));
+        for (int i = 0; i < left.length; i++) {
+            if (left[i] == 0) continue;
+            counts[indices.size()] = left[i];
+            indices.add(i);
+        }
+        indices.addAll(empty.subList(0, free));
         return indices;
     }
+
     private Window window;
     private final Backgrounds backgrounds = new Backgrounds();
     private GuiContainer backgroundScreen;
