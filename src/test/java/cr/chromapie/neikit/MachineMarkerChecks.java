@@ -120,6 +120,7 @@ public final class MachineMarkerChecks {
         checkCraftingCompletion();
         checkCraftableMaterialPull();
         checkRecipeBatches();
+        checkMachineBatches();
         checkInventoryOrder();
         checkFluidPull();
         checkStagedReadiness();
@@ -166,6 +167,7 @@ public final class MachineMarkerChecks {
         Locale locale = ReflectionHelper.getPrivateValue(LanguageManager.class, null, "currentLocale");
         Map<String, String> translations = ReflectionHelper.getPrivateValue(Locale.class, locale, "field_135032_a");
         translations.put("item.iron_ingot.name", "Iron Ingot");
+        translations.put("gt.recipe.macerator", "Macerator");
         translations.put("item.gold_ingot.name", "Gold Ingot");
         ItemStack result = new ItemStack(Items.iron_ingot);
         ItemStack ingredient = new ItemStack(Items.gold_ingot);
@@ -248,6 +250,51 @@ public final class MachineMarkerChecks {
         List<Integer> order = InputHints.order(inventory, Collections.singletonList(recipe));
         check(order.size() == 27 && order.subList(0, 4).equals(Arrays.asList(3, 2, 0, 1)),
                 "Recipe inputs precede unrelated stacks and empty slots in the backpack");
+    }
+
+    private static void checkMachineBatches() {
+        String bender = "gt.recipe.metalbender";
+        String wiremill = "gt.recipe.wiremill";
+        List<BookmarkItem> chain = new ArrayList<>();
+        ItemStack[] inventory = new ItemStack[36];
+        ItemStack iron = new ItemStack(Items.iron_ingot), gold = new ItemStack(Items.gold_ingot);
+        ItemStack setting = new ItemStack(Items.dye, 0, 1);
+        addPullRecipe(chain, bender, new ItemStack(Items.stick), 3, iron, setting);
+        addPullRecipe(chain, bender, new ItemStack(Items.diamond), 4, gold, setting);
+        addPullRecipe(chain, bender, new ItemStack(Items.paper), 2, new ItemStack(Items.coal), new ItemStack(Items.dye, 0, 2));
+        addPullRecipe(chain, wiremill, new ItemStack(Items.redstone), 2, new ItemStack(Items.emerald), setting);
+        ItemStackAmount stock = ItemStackAmount.of(Arrays.asList(new ItemStack(Items.iron_ingot, 10),
+                new ItemStack(Items.gold_ingot, 10), new ItemStack(Items.coal, 10), new ItemStack(Items.emerald, 10)));
+        ItemStackAmount result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                new ItemStackAmount(), stock, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 2 && result.getOrDefault(iron, 0) == 3 && result.getOrDefault(gold, 0) == 4,
+                "One bender pull includes both circuit 1 products, excluding circuit 2 and wiremill");
+        Arrays.fill(inventory, new ItemStack(Items.apple, 64));
+        inventory[9] = null;
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                ItemStackAmount.of(Arrays.asList(inventory)), stock, MachineFluids.EMPTY, bender, inventory);
+        check(result.size() == 1, "Compatible recipes share the last free slot");
+        Arrays.fill(inventory, null);
+        inventory[9] = new ItemStack(Items.gold_ingot, 2);
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                ItemStackAmount.of(Arrays.asList(inventory)), stock, MachineFluids.EMPTY, bender, inventory);
+        check(result.size() == 2 && result.getOrDefault(iron, 0) == 3 && result.getOrDefault(gold, 0) == 2,
+                "Batch pull credits carried materials before taking the remainder");
+        Arrays.fill(inventory, null);
+        chain.clear();
+        addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.stick), 3, iron);
+        addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.diamond), 4, gold);
+        addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.paper), 2,
+                new ItemStack(Items.coal), new ItemStack(Items.dye, 0, 0));
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                new ItemStackAmount(), stock, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 2 && result.getOrDefault(iron, 0) == 3 && result.getOrDefault(gold, 0) == 4,
+                "Circuit-free grinding stays separate from circuit setting zero");
+        ItemStackAmount carried = ItemStackAmount.of(Arrays.asList(new ItemStack(Items.iron_ingot, 3),
+                new ItemStack(Items.gold_ingot, 4)));
+        Plan plan = new PlanSolver(chain, Collections.emptySet()).calculate(carried, new ItemStackAmount());
+        check(plan.focusedBatch.size() == 2 && plan.focusedBatch.get(0) == plan.focusedStep(),
+                "Sorting groups both grinders while the marker tracks a single recipe");
     }
 
     private static void checkRecipeBatches() {

@@ -82,12 +82,13 @@ final class PlanSolver extends RecipeChainMath {
         List<Plan.Step> blocked = appendInDependencyOrder(steps, crafts);
         boolean workbenchReady = materialsReady && blocked.isEmpty() && allUseWorkbench(crafts.keySet());
         List<Plan.Step> display = new ArrayList<>(steps);
-        RecipeId preview = prioritize(display, crafts, inventory, extracted);
-        return new Plan(steps, blocked, workbenchReady, display, preview);
+        List<Plan.Step> batch = new ArrayList<>();
+        RecipeId preview = prioritize(display, crafts, inventory, extracted, batch);
+        return new Plan(steps, blocked, workbenchReady, display, preview, batch);
     }
 
     private RecipeId prioritize(List<Plan.Step> display, Map<RecipeId, Plan.Step> crafts,
-            ItemStackAmount inventory, RecipeId extracted) {
+            ItemStackAmount inventory, RecipeId extracted, List<Plan.Step> batch) {
         if (inventory.isEmpty() || crafts.isEmpty()) return null;
         Map<Plan.Step, RecipeId> recipes = new IdentityHashMap<>();
         crafts.forEach((recipe, step) -> recipes.put(step, recipe));
@@ -115,9 +116,17 @@ final class PlanSolver extends RecipeChainMath {
         // Stable ties retain dependency order. Allocation and machine routing use the original list.
         display.sort(java.util.Comparator.comparing(step -> !craftable.contains(step)));
         if (focus == null) return null;
-        display.remove(focus);
-        display.add(0, focus);
-        return recipes.get(focus);
+        RecipeId first = recipes.get(focus);
+        batch.add(focus);
+        for (Plan.Step step : display) {
+            if (step == focus || !craftable.contains(step)) continue;
+            RecipeId other = recipes.get(step);
+            if (MaterialChain.sameSetup(first, ingredientsByRecipe.getOrDefault(first, Collections.emptyList()),
+                    other, ingredientsByRecipe.getOrDefault(other, Collections.emptyList()))) batch.add(step);
+        }
+        display.removeAll(batch);
+        display.addAll(0, batch);
+        return first;
     }
 
     private void addStock(ItemStackAmount stock, int source) {

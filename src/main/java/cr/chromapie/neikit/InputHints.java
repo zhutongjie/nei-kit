@@ -110,14 +110,14 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         List<Plan.Step> steps = new ArrayList<>();
         Plan inventory = inventoryPlan(gui);
         if (inventory != null) {
-            steps.add(inventory.focusedStep());
-        } else if (PreparationClient.isPreparationScreen(gui) && focusedStep != null) {
-            steps.add(focusedStep);
+            steps.addAll(inventory.focusedBatch);
+        } else if (PreparationClient.isPreparationScreen(gui) && trackedPlan.focusedStep() != null) {
+            steps.addAll(trackedPlan.focusedBatch);
         } else if (window != null && gui == screen && window.container == gui.inventorySlots) {
             Plan matching = matchingPlan(gui);
-            if (matching != null) steps.add(matching.focusedStep());
+            if (matching != null) steps.addAll(matching.focusedBatch);
             window.matching.values().stream().flatMap(List::stream).distinct()
-                    .filter(step -> matching == null || step != matching.focusedStep()).forEach(steps::add);
+                    .filter(step -> matching == null || !matching.focusedBatch.contains(step)).forEach(steps::add);
         }
         if (steps.isEmpty()) return false;
         PreparationClient.sortInventory(gui, order(gui.mc.thePlayer.inventory.mainInventory, steps));
@@ -149,7 +149,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     private GuiContainer backgroundScreen;
     private GuiContainer inventoryScreen;
     private Plan inventoryPlan;
-    private Plan.Step focusedStep;
+    private Plan trackedPlan = Plan.NO_TREE;
 
     static final class Backgrounds {
         private final Map<Item, List<Tint>> byItem = new IdentityHashMap<>();
@@ -193,7 +193,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         backgroundScreen = null;
         inventoryScreen = null;
         inventoryPlan = null;
-        focusedStep = null;
+        trackedPlan = Plan.NO_TREE;
     }
 
     static Plan inventoryPlan(GuiContainer gui) {
@@ -222,7 +222,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         GuiContainer gui = (Settings.inputHints || Preparation.enabled) && plan.state == Plan.State.ACTIVE && mc.thePlayer != null
                 && mc.currentScreen instanceof GuiContainer && !(mc.currentScreen instanceof IGuiContainerOverlay)
                 ? (GuiContainer) mc.currentScreen : null;
-        focusedStep = gui == null ? null : plan.focusedStep();
+        trackedPlan = gui == null ? Plan.NO_TREE : plan;
         inventoryScreen = gui instanceof GuiInventory && Settings.hudEnabled
                 && plan.focusedStep() != null ? gui : null;
         if (backgroundScreen != null && backgroundScreen != mc.currentScreen) {
@@ -231,13 +231,13 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         }
         if (inventoryScreen != null && Settings.inputHints && (inventoryPlan != plan || backgroundScreen == null)) {
             backgroundScreen = inventoryScreen;
-            Plan.Step step = plan.focusedStep();
             for (Object entry : gui.inventorySlots.inventorySlots) {
                 Slot slot = (Slot) entry;
                 ItemStack stack = slot.getStack();
                 if (stack == null || slot instanceof SlotCrafting) continue;
-                for (List<ItemStack> variants : step.sortInputs) {
-                    if (variants.stream().anyMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) {
+                for (Plan.Step step : plan.focusedBatch) {
+                    if (step.sortInputs.stream().flatMap(List::stream)
+                            .anyMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) {
                         backgrounds.colors(stack, step.recipeColor);
                         break;
                     }
@@ -465,6 +465,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     @Override public void postRenderObjects(GuiContainer gui, int x, int y) {
         if (!Preparation.enabled || gui != Minecraft.getMinecraft().currentScreen) return;
         PreparationClient.drawNotice(gui);
+        Plan.Step focusedStep = trackedPlan.focusedStep();
         if (focusedStep != null && !focusedStep.circuits.isEmpty()) {
             PreparationClient.drawCircuitHint(gui, focusedStep.circuitSuffix, focusedStep.circuits);
         }

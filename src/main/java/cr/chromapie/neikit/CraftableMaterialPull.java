@@ -200,7 +200,7 @@ public final class CraftableMaterialPull {
                 order.sort(java.util.Comparator.comparingDouble((RecipeId id) -> scores.getOrDefault(id, 0D)).reversed());
             }
             // NEI has already combined shared downstream demand in each recipe multiplier.
-            // Keep a single cumulative reservation across routes producing the same item.
+            // All compatible recipes share the same reservation, including the last free backpack slot.
             RecipeId picked = null;
             for (RecipeId recipe : order) {
                 if (inventory == null) {
@@ -208,7 +208,12 @@ public final class CraftableMaterialPull {
                     continue;
                 }
                 if (machine != null && !machine.equals(recipe.getHandlerName())) continue;
-                if (picked != null && !StackInfo.equalItemAndNBT(picked.getResult(), recipe.getResult(), true)) continue;
+                if (picked != null) {
+                    boolean sameProduct = StackInfo.equalItemAndNBT(picked.getResult(), recipe.getResult(), true);
+                    if (picked.getHandlerName().startsWith("gt.recipe.") || recipe.getHandlerName().startsWith("gt.recipe.")) {
+                        if (!MaterialChain.sameSetup(picked, chain.inputs(picked), recipe, chain.inputs(recipe))) continue;
+                    } else if (!sameProduct) continue;
+                }
                 if (stock.fitRounds(recipe, pending.get(recipe), inventory) && picked == null) picked = recipe;
             }
             if (picked != null && selected != null) selected.accept(picked);

@@ -41,19 +41,21 @@ public final class Plan {
     final List<Step> displaySteps;
     final List<Step> blocked;
     final transient RecipeId preview;
+    final transient List<Step> focusedBatch;
 
     private Plan(State state) {
-        this(state, Collections.emptyList(), Collections.emptyList(), false, Collections.emptyList(), null);
+        this(state, Collections.emptyList(), Collections.emptyList(), false, Collections.emptyList(), null, Collections.emptyList());
     }
 
     Plan(List<Step> steps, List<Step> blocked, boolean workbenchReady, List<Step> displaySteps,
-            RecipeId preview) {
-        this(State.ACTIVE, steps, blocked, workbenchReady, displaySteps, preview);
+            RecipeId preview, List<Step> focusedBatch) {
+        this(State.ACTIVE, steps, blocked, workbenchReady, displaySteps, preview, focusedBatch);
     }
 
     private Plan(State state, List<Step> steps, List<Step> blocked, boolean workbenchReady, List<Step> displaySteps,
-            RecipeId preview) {
+            RecipeId preview, List<Step> focusedBatch) {
         this.preview = preview;
+        this.focusedBatch = Collections.unmodifiableList(focusedBatch);
         this.state = state;
         this.workbenchReady = workbenchReady;
         this.steps = Collections.unmodifiableList(steps);

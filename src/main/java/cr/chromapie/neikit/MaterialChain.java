@@ -56,6 +56,41 @@ public class MaterialChain extends RecipeChainMath {
         return ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList());
     }
 
+    // Single-material GT operations can run successively without changing the machine setup.
+    // Match the actual non-consumed stacks, including circuit metadata, molds and NBT.
+    static boolean sameSetup(RecipeId first, List<BookmarkItem> left, RecipeId next, List<BookmarkItem> right) {
+        String handler = first.getHandlerName();
+        if (handler == null || !handler.startsWith("gt.recipe.") || !handler.equals(next.getHandlerName())
+                || left.size() != right.size() || !singleMaterial(left) || !singleMaterial(right)) return false;
+        List<BookmarkItem> remaining = new ArrayList<>(right);
+        for (BookmarkItem tool : left) {
+            if (!tool.emptyFactor()) continue;
+            boolean found = false;
+            for (int i = 0; i < remaining.size(); i++) {
+                BookmarkItem other = remaining.get(i);
+                if (other.emptyFactor() && StackInfo.equalItemAndNBT(tool.itemStack, other.itemStack, true)) {
+                    remaining.remove(i);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
+    private static boolean singleMaterial(List<BookmarkItem> inputs) {
+        int materials = 0;
+        for (BookmarkItem input : inputs) {
+            if (StackInfo.isFluidDisplayItem(input.itemStack)) return false;
+            if (!input.emptyFactor()) {
+                materials++;
+            } else if (input.permutations.values().stream()
+                    .anyMatch(stack -> !StackInfo.equalItemAndNBT(input.itemStack, stack, true))) return false;
+        }
+        return materials == 1;
+    }
+
     protected void countStock(ItemStackAmount held, Iterable<ItemStack> source, MachineFluids fluids) {
         initialItems.clear();
         for (ItemStack stack : held.values()) addStock(stack, ON_HAND);
