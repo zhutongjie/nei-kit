@@ -132,4 +132,18 @@ public final class StockMoves {
         putInPlayer(player.inventory, stack);
         if (stack.stackSize > 0) dropOverflow(player, stack);
     }
+
+    static boolean reorder(ItemStack[] inventory, int[] order, ItemStack[] expected) {
+        if (order.length != 27 || expected.length != 27 || inventory.length < 36) return false;
+        boolean[] used = new boolean[27];
+        for (int i = 0; i < order.length; i++) {
+            int source = order[i];
+            if (source < 0 || source >= used.length || used[source]
+                    || !ItemStack.areItemStacksEqual(inventory[9 + i], expected[i])) return false;
+            used[source] = true;
+        }
+        ItemStack[] snapshot = inventory.clone();
+        for (int i = 0; i < order.length; i++) inventory[9 + i] = snapshot[9 + order[i]];
+        return true;
+    }
 }

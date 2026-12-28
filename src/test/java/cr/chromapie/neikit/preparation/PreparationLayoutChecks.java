@@ -62,6 +62,18 @@ public final class PreparationLayoutChecks {
 
     public static void run() {
         checkBarrel();
+        ItemStack[] backpack = new ItemStack[36];
+        backpack[0] = new ItemStack(Items.stick);
+        backpack[12] = new ItemStack(Items.iron_ingot);
+        int[] order = java.util.stream.IntStream.range(0, 27).toArray();
+        order[0] = 3;
+        order[3] = 0;
+        ItemStack[] expected = Arrays.copyOfRange(backpack, 9, 36);
+        check(StockMoves.reorder(backpack, order, expected)
+                && backpack[9] == expected[3] && backpack[12] == null && backpack[0].getItem() == Items.stick,
+                "Recipe sort moves the main inventory while leaving the hotbar intact");
+        check(!StockMoves.reorder(backpack, order, expected),
+                "Stale inventory snapshots cannot reorder a changed backpack");
         ItemStack iron = new ItemStack(Items.iron_ingot);
         ItemStack coal = new ItemStack(Items.coal);
         List<ItemStack> request = Arrays.asList(iron, coal);

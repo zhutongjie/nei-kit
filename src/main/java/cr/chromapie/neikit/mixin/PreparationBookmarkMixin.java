@@ -11,7 +11,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 
-import codechicken.lib.vec.Rectangle4i;
 import codechicken.nei.BookmarkPanel;
 import codechicken.nei.ItemStackAmount;
 import codechicken.nei.api.IBookmarkContainerHandler;
@@ -25,9 +24,9 @@ import cr.chromapie.neikit.preparation.PreparationClient;
 abstract class PreparationBookmarkMixin {
     @Shadow public abstract void clearTooltips();
 
-    @Inject(method = "calculateBounds", at = @At("RETURN"), cancellable = true)
-    private void neikit$reservePreview(GuiContainer gui, CallbackInfoReturnable<Rectangle4i> ci) {
-        ci.setReturnValue(MachineRecipePanel.reserveInventorySpace(gui, ci.getReturnValue()));
+    @Inject(method = "contains", at = @At("HEAD"), cancellable = true)
+    private void neikit$passEmptyRows(int x, int y, CallbackInfoReturnable<Boolean> ci) {
+        if (MachineRecipePanel.overInventoryPreview(x, y)) ci.setReturnValue(false);
     }
 
     @WrapOperation(method = "pullBookmarkItems(Lcodechicken/nei/recipe/chain/RecipeChainMath;Z)Z", at = @At(

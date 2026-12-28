@@ -103,3 +103,4 @@ key.categories.neikit=NEI Kit
 neikit.preparation.sort=配方排序
 neikit.preparation.select_tree=請先在 NEI 開啟要使用的合成樹，再回到備料區。
 neikit.preparation.no_batch=目前篩選下沒有可提取的完整批次，請檢查背包已有材料、剩餘空間和缺料提示。
+neikit.circuit.recommended=建議選擇電路 %s

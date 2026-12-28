@@ -70,7 +70,8 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     void registerSortKey() {
         sortKey = new KeyBinding("neikit.preparation.sort", Keyboard.KEY_NONE, "key.categories.neikit");
         ClientRegistry.registerKeyBinding(sortKey);
-        GuiContainerManager.addInputHandler(this);
+        // Handle a bound recipe key before NEI's own recipe lookup. Unhandled keys pass through.
+        GuiContainerManager.inputHandlers.addFirst(this);
     }
 
     @Override
@@ -84,14 +85,24 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     }
 
     private boolean sort(GuiContainer gui) {
-        if (screen == null || gui != screen || gui.mc.currentScreen != gui || window == null
-                || window.matching.isEmpty() || !PreparationClient.available()
-                || gui.mc.thePlayer == null || gui.mc.thePlayer.openContainer != window.container
+        if (gui == null || gui.mc.currentScreen != gui || !PreparationClient.available()
+                || codechicken.nei.LayoutManager.getInputFocused() != null
+                || gui.mc.thePlayer == null || gui.mc.thePlayer.openContainer != gui.inventorySlots
                 || gui.mc.thePlayer.inventory.getItemStack() != null) return false;
-        Minecraft mc = gui.mc;
-        List<Plan.Step> steps = window.matching.values().stream().flatMap(List::stream)
-                .distinct().collect(Collectors.toList());
-        PreparationClient.sortInventory(screen, order(mc.thePlayer.inventory.mainInventory, steps));
+        List<Plan.Step> steps = new ArrayList<>();
+        Plan inventory = inventoryPlan(gui);
+        if (inventory != null) {
+            steps.add(inventory.focusedStep());
+        } else if (PreparationClient.isPreparationScreen(gui) && focusedStep != null) {
+            steps.add(focusedStep);
+        } else if (window != null && gui == screen && window.container == gui.inventorySlots) {
+            Plan matching = matchingPlan(gui);
+            if (matching != null) steps.add(matching.focusedStep());
+            window.matching.values().stream().flatMap(List::stream).distinct()
+                    .filter(step -> matching == null || step != matching.focusedStep()).forEach(steps::add);
+        }
+        if (steps.isEmpty()) return false;
+        PreparationClient.sortInventory(gui, order(gui.mc.thePlayer.inventory.mainInventory, steps));
         return true;
     }
 
@@ -120,6 +131,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     private GuiContainer backgroundScreen;
     private GuiContainer inventoryScreen;
     private Plan inventoryPlan;
+    private Plan.Step focusedStep;
 
     static final class Backgrounds {
         private final Map<Item, List<Tint>> byItem = new IdentityHashMap<>();
@@ -163,6 +175,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         backgroundScreen = null;
         inventoryScreen = null;
         inventoryPlan = null;
+        focusedStep = null;
     }
 
     static Plan inventoryPlan(GuiContainer gui) {
@@ -191,6 +204,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         GuiContainer gui = (Settings.inputHints || Preparation.enabled) && plan.state == Plan.State.ACTIVE && mc.thePlayer != null
                 && mc.currentScreen instanceof GuiContainer && !(mc.currentScreen instanceof IGuiContainerOverlay)
                 ? (GuiContainer) mc.currentScreen : null;
+        focusedStep = gui == null ? null : plan.focusedStep();
         inventoryScreen = gui instanceof GuiInventory && Settings.hudEnabled
                 && plan.focusedStep() != null ? gui : null;
         if (backgroundScreen != null && backgroundScreen != mc.currentScreen) {
@@ -431,7 +445,11 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     @Override public void onPreDraw(GuiContainer gui) {}
     @Override public void renderObjects(GuiContainer gui, int x, int y) {}
     @Override public void postRenderObjects(GuiContainer gui, int x, int y) {
-        if (Preparation.enabled && gui == Minecraft.getMinecraft().currentScreen) PreparationClient.drawNotice(gui);
+        if (!Preparation.enabled || gui != Minecraft.getMinecraft().currentScreen) return;
+        PreparationClient.drawNotice(gui);
+        if (focusedStep != null && !focusedStep.circuits.isEmpty()) {
+            PreparationClient.drawCircuitHint(gui, focusedStep.circuitSuffix, focusedStep.circuits);
+        }
     }
     @Override public void onKeyTyped(GuiContainer gui, char key, int code) {}
     @Override public boolean lastKeyTyped(GuiContainer gui, char key, int code) { return false; }

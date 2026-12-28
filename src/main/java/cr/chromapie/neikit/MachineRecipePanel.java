@@ -12,6 +12,7 @@ import org.lwjgl.opengl.GL11;
 
 import codechicken.lib.vec.Rectangle4i;
 import codechicken.nei.ItemsGrid;
+import codechicken.nei.bookmark.BookmarkGrid;
 import codechicken.nei.LayoutManager;
 import codechicken.nei.Widget;
 import codechicken.nei.api.GuiInfo;
@@ -25,7 +26,7 @@ public final class MachineRecipePanel extends Widget {
     // NEI draws lower z first and checks input in the opposite order.
     static final int BACKGROUND_LAYER = Integer.MIN_VALUE;
     private static MachineRecipePanel active;
-    private static Rectangle inventoryArea;
+    private static boolean inventoryPreview;
     private final RecipeId id;
     private final RecipeHandlerRef ref;
     private final RecipeWidget recipe;
@@ -53,53 +54,72 @@ public final class MachineRecipePanel extends Widget {
             if (ref == null) return false;
             active = new MachineRecipePanel(plan.preview, ref);
         }
-        active.machine = plan.focusedStep().handler;
-        if (active.machine.isEmpty()) active.machine = active.ref.handler.getRecipeName();
+        Plan.Step step = plan.focusedStep();
+        String name = step.handler.isEmpty() ? active.ref.handler.getRecipeName() : step.handler;
+        active.machine = step.circuitSuffix.isEmpty() ? name : step.circuitSuffix + " " + name;
         return active.recipe.w > 0 && active.recipe.h > 0;
     }
 
-    public static Rectangle4i reserveInventorySpace(GuiContainer gui, Rectangle4i bounds) {
-        inventoryArea = null;
+    // Leave NEI's grid, page count, group columns and footer controls untouched.
+    static Rectangle freeRows(int left, int top, int columns, int rows, int usedRows, int slot, int bottom) {
+        if (slot <= 0 || columns <= 0 || usedRows < 0 || usedRows >= rows) return null;
+        int start = top + usedRows * slot + 2;
+        int available = Math.min(bottom, top + rows * slot) - start - 2;
+        return available < HEADER + slot ? null : new Rectangle(left, start, columns * slot, available);
+    }
+
+    public static void installInventory(GuiContainer gui, boolean bookmarksVisible) {
+        inventoryPreview = false;
         Plan plan = InputHints.inventoryPlan(gui);
-        if (plan == null || !prepare(plan)) return bounds;
-        Rectangle bookmarks = new Rectangle(bounds.x, bounds.y, bounds.w, bounds.h);
-        // NEI computes its left column relative to the unshifted player inventory.
-        inventoryArea = reserve(bookmarks, (gui.width - 176) / 2 - 2, ItemsGrid.SLOT_SIZE,
-                active.recipe.w, active.recipe.h);
-        return new Rectangle4i(bookmarks.x, bookmarks.y, bookmarks.width, bookmarks.height);
-    }
-
-    static Rectangle reserve(Rectangle bookmarks, int right, int slot, int width, int height) {
-        int gap = 4;
-        int free = right - bookmarks.x - bookmarks.width - gap;
-        int usableHeight = bookmarks.height - 44; // NEI options and preparation buttons
-        if (slot <= 0 || usableHeight <= 0 || bookmarks.width <= 0) return null;
-        // Keep the configured bookmark width when the right margin already fits the recipe.
-        int columns = Math.max(0, (width - free + slot - 1) / slot);
-        if (columns == 0 || bookmarks.width - columns * slot >= 6 * slot + 7) {
-            bookmarks.width -= columns * slot;
-            return new Rectangle(bookmarks.x + bookmarks.width + gap, bookmarks.y,
-                    free + columns * slot, usableHeight);
+        if (plan == null || !prepare(plan)) return;
+        int left = (gui.width - 176) / 2;
+        int bottom = gui.height - 46;
+        if (!bookmarksVisible) {
+            if (active.place(gui, new Rectangle(2, 22, left - 6, bottom - 22))) return;
+        } else if (LayoutManager.bookmarkPanel != null) {
+            Widget panel = LayoutManager.bookmarkPanel;
+            int margin = panel.x + panel.w + 3;
+            if (left - margin >= 72 && active.place(gui, new Rectangle(margin, 22, left - margin - 2, bottom - 22))) return;
+            BookmarkGrid grid = LayoutManager.bookmarkPanel.getGrid();
+            if (grid != null && grid.getColumns() > 0 && grid.getRows() > 0) {
+                Rectangle4i first = grid.getSlotRect(0, 0);
+                int used = grid.getMask().isEmpty() ? 0 : grid.getLastRowIndex() + 1;
+                Rectangle space = freeRows(first.x, first.y, grid.getColumns(), grid.getRows(), used,
+                        ItemsGrid.SLOT_SIZE, bottom);
+                if (space != null && active.place(gui, space)) return;
+            }
         }
-        // Narrow screens keep every bookmark column. NEI repaginates above the preview.
-        int space = Math.min(usableHeight / 2, HEADER + (int) Math.ceil(height * Math.min(1D, (double) bookmarks.width / width)));
-        if (space < slot + HEADER || usableHeight - space - gap < 4 * slot) return null;
-        bookmarks.height = usableHeight - space - gap;
-        return new Rectangle(bookmarks.x, bookmarks.y + bookmarks.height + gap, bookmarks.width, space);
+        // A full page leaves no safe space on the left. Use the strip above the player inventory.
+        active.place(gui, new Rectangle(left, 2, 176, (gui.height - 166) / 2 - 4));
     }
 
-    public static boolean install(GuiContainer gui) {
+    private boolean place(GuiContainer gui, Rectangle space) {
+        if (!fit(space.x, space.y, space.width, space.height)) return false;
+        if (GuiInfo.hideItemPanelSlot(gui, bounds())) {
+            y = space.y;
+            if (GuiInfo.hideItemPanelSlot(gui, bounds())) {
+                y = space.y + space.height - h;
+                if (GuiInfo.hideItemPanelSlot(gui, bounds())) return false;
+            }
+        }
+        inventoryPreview = true;
+        LayoutManager.addWidget(this);
+        return true;
+    }
+
+    public static boolean overInventoryPreview(int mouseX, int mouseY) {
+        return inventoryPreview && Minecraft.getMinecraft().currentScreen instanceof net.minecraft.client.gui.inventory.GuiInventory
+                && active != null && active.contains(mouseX, mouseY);
+    }
+
+    public static boolean replaceMachineBookmarks(GuiContainer gui) {
         Widget area = LayoutManager.bookmarkPanel;
-        if (area == null) return false;
-        boolean inventory = InputHints.inventoryPlan(gui) != null;
-        if (inventory) {
-            Rectangle box = inventoryArea;
-            if (box == null || active == null || !active.fit(box.x, box.y, box.width, box.height)) return false;
-        } else if (!prepare(InputHints.matchingPlan(gui)) || !active.fit(area.x, area.y, area.w, area.h)) return false;
-        // Container buttons and ModularUI popups can be drawn before the NEI pass.
-        // Honor their exclusion areas for both rendering and hit testing on every layout.
-        if (!GuiInfo.hideItemPanelSlot(gui, active.bounds())) LayoutManager.addWidget(active);
-        return !inventory;
+        if (area == null || InputHints.inventoryPlan(gui) != null || !prepare(InputHints.matchingPlan(gui))
+                || !active.fit(area.x, area.y, area.w, area.h) || GuiInfo.hideItemPanelSlot(gui, active.bounds())) {
+            return false;
+        }
+        LayoutManager.addWidget(active);
+        return true;
     }
 
     private boolean fit(int left, int top, int width, int height) {

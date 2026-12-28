@@ -18,11 +18,14 @@ abstract class PreparationLayoutMixin {
     @Redirect(method = "updateWidgetVisiblities", at = @At(value = "FIELD",
             target = "Lcodechicken/nei/VisiblityData;showBookmarkPanel:Z"))
     private static boolean neikit$replaceBookmarks(VisiblityData data, GuiContainer gui, VisiblityData visibility) {
-        return data.showBookmarkPanel && !MachineRecipePanel.install(gui);
+        return data.showBookmarkPanel && !MachineRecipePanel.replaceMachineBookmarks(gui);
     }
 
     @Inject(method = "updateWidgetVisiblities", at = @At("TAIL"))
     private static void neikit$addPreparationButton(GuiContainer gui, VisiblityData visibility, CallbackInfo ci) {
-        if (visibility.showNEI) PreparationClient.addButton();
+        if (visibility.showNEI) {
+            PreparationClient.addButton();
+            MachineRecipePanel.installInventory(gui, visibility.showBookmarkPanel);
+        }
     }
 }

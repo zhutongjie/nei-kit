@@ -209,7 +209,8 @@ final class HudOverlay {
 
     private static void drawHandler(FontRenderer font, Plan.Step step, int left, int top, int width) {
         int count = Math.min(step.inputIcons().size(), (width + OverlayItems.GAP) / OverlayItems.PITCH);
-        String title = fit(font, step.handler, width - count * OverlayItems.PITCH);
+        String label = step.circuitSuffix.isEmpty() ? step.handler : step.circuitSuffix + " " + step.handler;
+        String title = fit(font, label, width - count * OverlayItems.PITCH);
         int height = Math.max(font.FONT_HEIGHT, OverlayItems.SIZE);
         font.drawStringWithShadow(title, left, top + (height - font.FONT_HEIGHT) / 2, MUTED);
         int iconX = title.isEmpty() ? left : left + font.getStringWidth(title) + OverlayItems.GAP;

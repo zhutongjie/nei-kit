@@ -115,24 +115,11 @@ public final class PreparationNetwork {
             Container container = player.openContainer;
             if (container.windowId != window || !player.isEntityAlive() || player.inventory.getItemStack() != null
                     || !container.canInteractWith(player) || !container.isPlayerNotUsingContainer(player)) return null;
-            if (reorder(player.inventory.mainInventory, order, expected)) {
+            if (StockMoves.reorder(player.inventory.mainInventory, order, expected)) {
                 player.inventory.markDirty();
                 container.detectAndSendChanges();
             }
             return null;
-        }
-
-        static boolean reorder(ItemStack[] inventory, int[] order, ItemStack[] expected) {
-            boolean[] used = new boolean[27];
-            for (int i = 0; i < order.length; i++) {
-                int source = order[i];
-                if (source >= used.length || used[source]
-                        || !ItemStack.areItemStacksEqual(inventory[9 + i], expected[i])) return false;
-                used[source] = true;
-            }
-            ItemStack[] snapshot = inventory.clone();
-            for (int i = 0; i < order.length; i++) inventory[9 + i] = snapshot[9 + order[i]];
-            return true;
         }
     }
 

@@ -189,15 +189,29 @@ public final class CraftableMaterialPull {
         PhysicalStock stock = new PhysicalStock(chain);
         StackInfo.pauseItemDamageSound(true);
         try {
+            if (inventory != null && !player.isEmpty()) {
+                // Score against the backpack alone, before adding staged stock. Stable ties keep tree order.
+                PhysicalStock carried = new PhysicalStock(player, Collections.emptyMap());
+                Map<RecipeId, Double> scores = new HashMap<>();
+                for (RecipeId recipe : order) {
+                    if (machine != null && !machine.equals(recipe.getHandlerName())) continue;
+                    scores.put(recipe, carried.match(recipe, chain.inputs(recipe)).score());
+                }
+                order.sort(java.util.Comparator.comparingDouble((RecipeId id) -> scores.getOrDefault(id, 0D)).reversed());
+            }
+            // NEI has already combined shared downstream demand in each recipe multiplier.
+            // Keep a single cumulative reservation across routes producing the same item.
+            RecipeId picked = null;
             for (RecipeId recipe : order) {
                 if (inventory == null) {
                     stock.reserve(recipe, pending.get(recipe));
-                } else if ((machine == null || machine.equals(recipe.getHandlerName()))
-                        && stock.fitRounds(recipe, pending.get(recipe), inventory)) {
-                    if (selected != null) selected.accept(recipe);
-                    break;
+                    continue;
                 }
+                if (machine != null && !machine.equals(recipe.getHandlerName())) continue;
+                if (picked != null && !StackInfo.equalItemAndNBT(picked.getResult(), recipe.getResult(), true)) continue;
+                if (stock.fitRounds(recipe, pending.get(recipe), inventory) && picked == null) picked = recipe;
             }
+            if (picked != null && selected != null) selected.accept(picked);
         } finally {
             StackInfo.pauseItemDamageSound(false);
         }
@@ -244,6 +258,11 @@ public final class CraftableMaterialPull {
                 // Reward more distinct matches, discount missing kinds, and weight each input equally.
                 return kinds == 0 ? 0 : (matched + quantities) * matched / kinds;
             }
+        }
+
+        Match match(RecipeId recipe, List<BookmarkItem> inputs) {
+            ingredientsByRecipe.put(recipe, inputs);
+            return match(recipe);
         }
 
         Match match(RecipeId recipe) {

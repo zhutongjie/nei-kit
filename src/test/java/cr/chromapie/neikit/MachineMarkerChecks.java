@@ -270,6 +270,55 @@ public final class MachineMarkerChecks {
                 ItemStackAmount.of(Arrays.asList(inventory)), stock, MachineFluids.EMPTY, "mixer", inventory);
         check(result.size() == 1 && result.getOrDefault(new ItemStack(Items.stick), 0) == 4,
                 "The filter selects only the mixer recipe");
+        Arrays.fill(inventory, null);
+        inventory[9] = new ItemStack(Items.stick, 2);
+        ItemStackAmount held = ItemStackAmount.of(Arrays.asList(inventory));
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                held, stock, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(inventory[9], 0) == 2,
+                "An existing half batch takes priority and only the missing sticks are requested");
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                held, stock, MachineFluids.EMPTY, "press", inventory);
+        check(result.size() == 2 && result.getOrDefault(iron, 0) == 300, "Carried items cannot bypass a machine filter");
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                held, ItemStackAmount.of(Arrays.asList(iron, gold)), MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 2 && result.getOrDefault(iron, 0) == 3, "Skip an unavailable preferred recipe");
+
+        chain.clear();
+        addPullRecipe(chain, new ItemStack(Items.wooden_pickaxe), 2, new ItemStack(Items.stick, 2));
+        addPullRecipe(chain, new ItemStack(Items.wooden_sword), 3, new ItemStack(Items.stick), new ItemStack(Items.gold_ingot));
+        addPullRecipe(chain, new ItemStack(Items.stick, 4), 1, new ItemStack(Blocks.planks, 2));
+        ItemStack planks = new ItemStack(Blocks.planks, 64);
+        inventory[9] = new ItemStack(Blocks.planks, 1);
+        MaterialChain shared = new MaterialChain(chain, Collections.emptySet());
+        result = CraftableMaterialPull.selectRecipe(shared,
+                ItemStackAmount.of(Arrays.asList(inventory)), ItemStackAmount.of(Collections.singletonList(planks)),
+                MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(planks, 0) == 3,
+                "Seven sticks shared by two products take both four-stick rounds together, less the carried plank");
+        chain.clear();
+        addPullRecipe(chain, "press", new ItemStack(Items.stick), 2, iron);
+        addPullRecipe(chain, "mixer", new ItemStack(Items.stick), 3, gold);
+        addPullRecipe(chain, "mixer", new ItemStack(Items.coal), 4, new ItemStack(Items.emerald));
+        inventory[9] = new ItemStack(Items.iron_ingot);
+        ItemStackAmount supplies = ItemStackAmount.of(Arrays.asList(new ItemStack(Items.iron_ingot, 30),
+                new ItemStack(Items.gold_ingot, 30), new ItemStack(Items.emerald, 20)));
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                ItemStackAmount.of(Arrays.asList(inventory)), supplies, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 2 && result.getOrDefault(iron, 0) == 5 && result.getOrDefault(gold, 0) == 6,
+                "Combine same-output routes without taking inputs for other products");
+        Arrays.fill(inventory, new ItemStack(Items.coal, 64));
+        inventory[9] = null;
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                ItemStackAmount.of(Arrays.asList(inventory)), supplies, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(iron, 0) == 6,
+                "Two same-output routes cannot both reserve the last inventory slot");
+        Arrays.fill(inventory, null);
+        inventory[9] = new ItemStack(Items.gold_ingot, 1);
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                ItemStackAmount.of(Arrays.asList(inventory)), supplies, MachineFluids.EMPTY, "mixer", inventory);
+        check(result.size() == 1 && result.getOrDefault(gold, 0) == 5,
+                "Merging a product respects the selected machine and subtracts held stock");
     }
 
     private static void checkCraftableMaterialPull() {
@@ -489,18 +538,13 @@ public final class MachineMarkerChecks {
         check(new codechicken.nei.WidgetZOrder(true).compare(background, popup) > 0,
                 "Controls receive mouse events before the recipe");
 
-        java.awt.Rectangle shelf = new java.awt.Rectangle(2, 2, 115, 236);
-        java.awt.Rectangle preview = MachineRecipePanel.reserve(shelf, 120, 18, 166, 90);
-        check(preview != null && !preview.intersects(shelf) && preview.getMaxX() <= 120
-                && preview.getMaxY() <= 194 && shelf.width == 115, "Narrow layout keeps bookmark columns and buttons");
-        shelf = new java.awt.Rectangle(2, 2, 349, 440);
-        preview = MachineRecipePanel.reserve(shelf, 353, 18, 166, 90);
-        check(!preview.intersects(shelf) && preview.x > shelf.x && preview.getMaxX() <= 353
-                && shelf.height == 440 && (349 - shelf.width) % 18 == 0, "Wide layout uses whole bookmark columns");
-        shelf = new java.awt.Rectangle(2, 2, 115, 320);
-        preview = MachineRecipePanel.reserve(shelf, 310, 18, 166, 90);
-        check(!preview.intersects(shelf) && shelf.width == 115 && shelf.height == 320,
-                "Existing left-side gap preserves bookmark size");
+        java.awt.Rectangle preview = MachineRecipePanel.freeRows(9, 22, 6, 10, 3, 18, 194);
+        check(preview != null && preview.y > 22 + 3 * 18 && preview.getMaxY() < 194 && preview.width == 108,
+                "Only unused rows below bookmarks are available for the preview");
+        check(MachineRecipePanel.freeRows(9, 22, 6, 10, 10, 18, 194) == null,
+                "Full bookmark pages are never resized or covered");
+        check(MachineRecipePanel.freeRows(9, 22, 6, 10, 0, 18, 194).y == 24,
+                "An empty bookmark page retains the original header and footer");
         check(MachineRecipePanel.local(52, 30 + MachineRecipePanel.HEADER, 0.5F) == 16,
                 "Machine title offsets scaled recipe hover coordinates");
         InputHints.Backgrounds colors = new InputHints.Backgrounds();
