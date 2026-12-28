@@ -63,11 +63,17 @@ public final class Plan {
         this.blocked = Collections.unmodifiableList(blocked);
     }
 
+    boolean canPreview() {
+        return focusedStep() != null && focusedStep().carriedReady;
+    }
+
     Step focusedStep() {
         return preview == null || displaySteps.isEmpty() ? null : displaySteps.get(0);
     }
 
     static final class Step {
+        transient boolean carriedReady;
+        transient RecipeId recipeId;
         final Status status;
         final long crafts;
         final transient String handlerId;

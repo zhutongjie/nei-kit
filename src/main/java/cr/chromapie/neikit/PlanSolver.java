@@ -103,7 +103,9 @@ final class PlanSolver extends RecipeChainMath {
             RecipeId recipe = recipes.get(step);
             if (recipe == null) continue;
             CraftableMaterialPull.PhysicalStock.Match match = carried.match(recipe);
-            if (match.complete || step.status == Plan.Status.READY) craftable.add(step);
+            step.recipeId = recipe;
+            step.carriedReady = match.complete;
+            if (match.complete) craftable.add(step);
             if (pinned || match.matched == 0) continue;
             boolean complete = craftable.contains(step);
             boolean bestComplete = craftable.contains(focus);
@@ -123,6 +125,11 @@ final class PlanSolver extends RecipeChainMath {
             RecipeId other = recipes.get(step);
             if (MaterialChain.sameSetup(first, ingredientsByRecipe.getOrDefault(first, Collections.emptyList()),
                     other, ingredientsByRecipe.getOrDefault(other, Collections.emptyList()))) batch.add(step);
+        }
+        // A pinned product may already have been loaded. Continue with the next ready sibling.
+        if (!focus.carriedReady && batch.size() > 1) {
+            batch.remove(0);
+            first = batch.get(0).recipeId;
         }
         display.removeAll(batch);
         display.addAll(0, batch);
@@ -265,25 +272,27 @@ final class PlanSolver extends RecipeChainMath {
                     : demands.stream().anyMatch(input -> input.staged > 0) ? Plan.Status.STAGED : Plan.Status.READY;
             String handlerId = recipe.getHandlerName();
             crafts.put(recipe, new Plan.Step(status, times, handlerId, RecipeMachines.title(handlerId),
-                    circuits(recipe), reusableItems(recipe), products, demands, orderedInputs(recipe), sortInputs(recipe), Plan.recipeColor(recipe)));
+                    circuits(recipe), reusableItems(recipe), products, demands, orderedInputs(recipe), sortInputs(recipe, times), Plan.recipeColor(recipe)));
         });
         return crafts;
     }
 
-    private List<List<ItemStack>> sortInputs(RecipeId recipe) {
+    private List<List<ItemStack>> sortInputs(RecipeId recipe, long crafts) {
         List<List<ItemStack>> inputs = new ArrayList<>();
         for (MachineReadiness.OrderedInput input : orderedInputs(recipe)) {
-            if (input.item != null) inputs.add(sortVariants(input.alternatives, input.perCraft));
+            if (input.item != null) inputs.add(sortVariants(input.alternatives, input.perCraft, crafts));
         }
         if (inputs.isEmpty()) {
             for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-                inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor)));
+                inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor), crafts));
             }
         }
         return inputs;
     }
 
-    private static List<ItemStack> sortVariants(Iterable<ItemStack> variants, long amount) {
+    private static List<ItemStack> sortVariants(Iterable<ItemStack> variants, long perCraft, long crafts) {
+        long amount = perCraft <= 0 ? 1 : perCraft > Integer.MAX_VALUE / Math.max(1, crafts)
+                ? Integer.MAX_VALUE : perCraft * crafts;
         List<ItemStack> copies = new ArrayList<>();
         for (ItemStack variant : variants) {
             ItemStack stack = variant.copy();

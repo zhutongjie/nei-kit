@@ -32,6 +32,35 @@ public final class MachineRecipePanel extends Widget {
     private final RecipeWidget recipe;
     static final int HEADER = 14;
     private String machine;
+    private String batchLabel;
+    private static final Rotation rotation = new Rotation();
+    private static int lastWindow = -1;
+
+    static final class Rotation {
+        private RecipeId first;
+        private int index;
+        private long next;
+
+        int select(RecipeId current, int size, long now, boolean reset) {
+            if (reset || !current.equals(first) || index >= size || size == 1) {
+                first = current;
+                index = 0;
+                next = now + 4000;
+            } else if (now >= next) {
+                index = (index + 1) % size;
+                next = now + 4000;
+            }
+            return index;
+        }
+
+        void pause(long now) {
+            next = now + 4000;
+        }
+    }
+
+    private int header() {
+        return batchLabel == null ? HEADER : HEADER + 12;
+    }
     private float scale;
 
     private MachineRecipePanel(RecipeId id, RecipeHandlerRef ref) {
@@ -44,17 +73,23 @@ public final class MachineRecipePanel extends Widget {
         recipe.update(); // Recompute height after enabling widget mode for handlers with vertical overflow.
     }
 
-    private static boolean prepare(Plan plan) {
+    private static boolean prepare(GuiContainer gui, Plan plan) {
         if (plan == null) {
             active = null;
             return false;
         }
-        if (active == null || !plan.preview.equals(active.id)) {
-            RecipeHandlerRef ref = RecipeHandlerRef.of(plan.preview);
+        int window = gui.inventorySlots.windowId;
+        int size = plan.focusedBatch.size();
+        int index = rotation.select(plan.preview, size, Minecraft.getSystemTime(), window != lastWindow);
+        lastWindow = window;
+        Plan.Step step = plan.focusedBatch.get(index);
+        RecipeId selected = step.recipeId;
+        if (active == null || !selected.equals(active.id)) {
+            RecipeHandlerRef ref = RecipeHandlerRef.of(selected);
             if (ref == null) return false;
-            active = new MachineRecipePanel(plan.preview, ref);
+            active = new MachineRecipePanel(selected, ref);
         }
-        Plan.Step step = plan.focusedStep();
+        active.batchLabel = size > 1 ? (index + 1) + "/" + size + "  ×" + step.crafts + "  " + step.items.get(0).name : null;
         String name = step.handler.isEmpty() ? active.ref.handler.getRecipeName() : step.handler;
         active.machine = step.circuitSuffix.isEmpty() ? name : step.circuitSuffix + " " + name;
         return active.recipe.w > 0 && active.recipe.h > 0;
@@ -71,7 +106,7 @@ public final class MachineRecipePanel extends Widget {
     public static void installInventory(GuiContainer gui, boolean bookmarksVisible) {
         inventoryPreview = false;
         Plan plan = InputHints.inventoryPlan(gui);
-        if (plan == null || !prepare(plan)) return;
+        if (plan == null || !plan.canPreview() || !prepare(gui, plan)) return;
         int left = (gui.width - 176) / 2;
         int bottom = gui.height - 46;
         if (!bookmarksVisible) {
@@ -114,7 +149,7 @@ public final class MachineRecipePanel extends Widget {
 
     public static boolean replaceMachineBookmarks(GuiContainer gui) {
         Widget area = LayoutManager.bookmarkPanel;
-        if (area == null || InputHints.inventoryPlan(gui) != null || !prepare(InputHints.matchingPlan(gui))
+        if (area == null || InputHints.inventoryPlan(gui) != null || !prepare(gui, InputHints.matchingPlan(gui))
                 || !active.fit(area.x, area.y, area.w, area.h) || GuiInfo.hideItemPanelSlot(gui, active.bounds())) {
             return false;
         }
@@ -123,10 +158,10 @@ public final class MachineRecipePanel extends Widget {
     }
 
     private boolean fit(int left, int top, int width, int height) {
-        if (width <= 0 || height <= HEADER || recipe.w <= 0 || recipe.h <= 0) return false;
-        scale = Math.min(1F, Math.min((float) width / recipe.w, (float) (height - HEADER) / recipe.h));
+        if (width <= 0 || height <= header() || recipe.w <= 0 || recipe.h <= 0) return false;
+        scale = Math.min(1F, Math.min((float) width / recipe.w, (float) (height - header()) / recipe.h));
         w = (int) Math.ceil(recipe.w * scale);
-        h = HEADER + (int) Math.ceil(recipe.h * scale);
+        h = header() + (int) Math.ceil(recipe.h * scale);
         x = left + (width - w) / 2;
         y = top + (height - h) / 2;
         return true;
@@ -151,14 +186,17 @@ public final class MachineRecipePanel extends Widget {
 
     @Override
     public java.util.List<String> handleTooltip(int mouseX, int mouseY, java.util.List<String> lines) {
-        if (contains(mouseX, mouseY) && mouseY < y + HEADER) lines.add(machine);
+        if (contains(mouseX, mouseY) && mouseY < y + header()) {
+            lines.add(machine);
+            if (batchLabel != null) lines.add(batchLabel);
+        }
         return lines;
     }
 
     @Override
     public ItemStack getStackMouseOver(int mouseX, int mouseY) {
-        return contains(mouseX, mouseY) && mouseY >= y + HEADER
-                ? recipe.getStackMouseOver(local(mouseX, x, scale), local(mouseY, y + HEADER, scale)) : null;
+        return contains(mouseX, mouseY) && mouseY >= y + header()
+                ? recipe.getStackMouseOver(local(mouseX, x, scale), local(mouseY, y + header(), scale)) : null;
     }
 
     @Override
@@ -166,16 +204,21 @@ public final class MachineRecipePanel extends Widget {
         GL11.glPushMatrix();
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         try {
-            Gui.drawRect(x, y, x + w, y + HEADER, 0xF0161D2A);
+            Gui.drawRect(x, y, x + w, y + header(), 0xF0161D2A);
             FontRenderer font = Minecraft.getMinecraft().fontRenderer;
+            if (batchLabel != null) {
+                if (contains(mouseX, mouseY)) rotation.pause(Minecraft.getSystemTime());
+                String batch = HudOverlay.fit(font, batchLabel, w - 4);
+                font.drawStringWithShadow(batch, x + (w - font.getStringWidth(batch)) / 2, y + HEADER, 0x73FFAE);
+            }
             String title = HudOverlay.fit(font, machine, w - 4);
             font.drawStringWithShadow(title, x + (w - font.getStringWidth(title)) / 2,
                     y + (HEADER - font.FONT_HEIGHT) / 2, 0xFFE09A);
-            Gui.drawRect(x, y + HEADER, x + w, y + h, 0xFFCCCCCC);
-            GL11.glTranslatef(x, y + HEADER, 0);
+            Gui.drawRect(x, y + header(), x + w, y + h, 0xFFCCCCCC);
+            GL11.glTranslatef(x, y + header(), 0);
             GL11.glScalef(scale, scale, 1);
             GuiHelper.useScissor(0, 0, recipe.w, recipe.h,
-                    () -> recipe.draw(local(mouseX, x, scale), local(mouseY, y + HEADER, scale)));
+                    () -> recipe.draw(local(mouseX, x, scale), local(mouseY, y + header(), scale)));
         } finally {
             GL11.glPopAttrib();
             GL11.glPopMatrix();

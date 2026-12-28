@@ -66,12 +66,14 @@ public final class InputAllocation {
     }
 
     public static final class Hint {
+        final Plan.Step step;
         public final ItemStack product;
         public final String name;
         public final int color;
         public final long amount;
 
         Hint(Plan.Step step, int color, long amount) {
+            this.step = step;
             product = step.items.get(0).icon;
             name = step.items.get(0).name;
             this.color = color;

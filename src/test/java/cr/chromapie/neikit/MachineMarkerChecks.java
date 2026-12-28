@@ -308,19 +308,38 @@ public final class MachineMarkerChecks {
         Plan plan = new PlanSolver(chain, Collections.emptySet()).calculate(carried, new ItemStackAmount());
         check(plan.focusedBatch.size() == 2 && plan.focusedBatch.get(0) == plan.focusedStep(),
                 "Sorting groups both grinders while the marker tracks a single recipe");
+        ItemStack[] splitInventory = new ItemStack[36];
+        splitInventory[9] = new ItemStack(Items.iron_ingot, 3);
+        splitInventory[10] = new ItemStack(Items.gold_ingot, 4);
+        splitInventory[11] = splitInventory[9].copy();
+        InputHints.Backgrounds highlights = new InputHints.Backgrounds();
+        InputHints.order(splitInventory, plan.focusedBatch, new int[27], null, highlights);
+        check(!highlights.colors(splitInventory[9], 0).isEmpty() && highlights.colors(splitInventory[11], 0).isEmpty(),
+                "An equal surplus stack in the backpack remains unmarked");
+        MachineRecipePanel.Rotation rotation = new MachineRecipePanel.Rotation();
+        check(rotation.select(plan.preview, 2, 0, true) == 0 && rotation.select(plan.preview, 2, 4000, false) == 1,
+                "The shared panel starts on the selected product then rotates to its sibling");
+        rotation.pause(7900);
+        check(rotation.select(plan.preview, 2, 8000, false) == 1 && rotation.select(plan.preview, 1, 8100, false) == 0,
+                "Hover pauses rotation and shrinking the group resets the selected index");
+        Plan next = new PlanSolver(chain, Collections.emptySet()).calculate(
+                ItemStackAmount.of(Collections.singletonList(new ItemStack(Items.gold_ingot, 4))),
+                new ItemStackAmount(), chain.get(0).recipeId);
+        check(next.canPreview() && next.focusedBatch.size() == 1 && next.focusedStep().items.get(0).icon.getItem() == Items.diamond,
+                "After the first material is loaded the remaining compatible product takes over");
         inventory[9] = new ItemStack(Items.iron_ingot, 10);
         inventory[10] = new ItemStack(Items.gold_ingot, 10);
         int[] counts = new int[27];
         InputHints.order(inventory, plan.focusedBatch, counts);
-        check(counts[0] == 1 && counts[1] == 1 && counts[2] == 9 && counts[3] == 9,
-                "Sorting takes one round per recipe regardless of planned multipliers");
+        check(counts[0] + counts[1] == 7 && counts[2] == 7 && counts[3] == 6,
+                "Sorting reserves all planned crafts for each recipe");
         chain.clear();
         addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.diamond), 4,
                 new ItemStack(Items.iron_ingot, 3));
         addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.paper), 2, new ItemStack(Items.coal));
         plan = new PlanSolver(chain, Collections.emptySet()).calculate(carried, new ItemStackAmount());
         InputHints.order(inventory, plan.focusedBatch, counts);
-        check(counts[0] == 3 && counts[1] == 7, "Use the three-item recipe factor rather than its four planned rounds");
+        check(counts[0] == 10, "The plan needs twelve ingots so all ten available ingots belong to it");
     }
 
     private static void checkRecipeBatches() {
@@ -581,6 +600,11 @@ public final class MachineMarkerChecks {
         Plan plan = solver.calculate(carried, empty, picked);
         check(picked.equals(plan.preview) && plan.displaySteps.get(0) == diamondStep(plan),
                 "An extraction focuses the exact recipe even when two recipes share an input");
+        check(plan.canPreview() && plan.focusedStep().carriedReady, "Complete carried ingredients allow animation");
+        ItemStackAmount onlyIron = ItemStackAmount.of(Collections.singletonList(iron));
+        Plan incomplete = solver.calculate(onlyIron, empty, picked);
+        check(!incomplete.canPreview() && incomplete.focusedStep() != null,
+                "An incomplete pinned recipe remains tracked without animation");
         check(plan.focusedStep() == diamondStep(plan), "Tracker and machine markers share the exact selected step");
         check(solver.calculate(carried, empty, other).focusedStep().items.get(0).icon.getItem() == Items.stick,
                 "Changing focus switches steps even for the same machine type");
@@ -623,8 +647,8 @@ public final class MachineMarkerChecks {
         InputHints.Backgrounds colors = new InputHints.Backgrounds();
         ItemStack stack = new ItemStack(net.minecraft.init.Blocks.planks, 8, 0);
         colors.colors(stack, 1);
-        check(colors.colors(new ItemStack(net.minecraft.init.Blocks.planks, 2, 0), 0).equals(Collections.singletonList(1)),
-                "Split stacks retain their background after the live hint disappears");
+        check(colors.colors(stack.copy(), 0).isEmpty(),
+                "Surplus stacks never inherit a reserved stack background even with equal counts");
         check(colors.colors(new ItemStack(net.minecraft.init.Blocks.planks, 2, 1), 0).isEmpty(), "Different variants do not inherit a tint");
         colors.colors(stack, 1);
         check(colors.colors(stack, 2).equals(Arrays.asList(1, 2)), "Shared colors are unique");
@@ -890,6 +914,17 @@ public final class MachineMarkerChecks {
         InputAllocation partial = new InputAllocation(held, null);
         partial.allocate(loaded, LEFT, steps);
         check(partial.hints.get(iron).get(0).amount == 2, "Two local ingots remain after crediting both buses");
+        ItemStack[] backpack = new ItemStack[36];
+        backpack[9] = new ItemStack(Items.iron_ingot, 10);
+        int[] sizes = new int[27];
+        InputHints.order(backpack, steps, sizes, Collections.singletonMap(0, partial.hints.get(iron)), null);
+        check(sizes[0] == 2 && sizes[1] == 8, "Machine sort only splits out the missing two of six ingots");
+        ItemStack portion = new ItemStack(Items.iron_ingot, 2);
+        ItemStack surplus = new ItemStack(Items.iron_ingot, 8);
+        InputAllocation split = new InputAllocation(Arrays.asList(portion, surplus), null);
+        split.allocate(loaded, LEFT, steps);
+        check(split.hints.containsKey(portion) && !split.hints.containsKey(surplus),
+                "Only the two assigned ingots are highlighted after a machine split");
         InputAllocation removed = new InputAllocation(held, null);
         removed.allocate(loaded.withOpenItems(RIGHT, Collections.emptyList()), LEFT, steps);
         check(removed.hints.isEmpty(), "An emptied open port overrides the previous snapshot immediately");
