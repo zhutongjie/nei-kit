@@ -120,10 +120,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         } else if (window != null && gui == screen && window.container == gui.inventorySlots) {
             loads = window.loads();
             if (loads.isEmpty()) return false;
-            Plan matching = matchingPlan(gui);
-            if (matching != null) steps.addAll(matching.focusedBatch);
-            window.matching.values().stream().flatMap(List::stream).distinct()
-                    .filter(step -> matching == null || !matching.focusedBatch.contains(step)).forEach(steps::add);
+            window.matching.values().stream().flatMap(List::stream).distinct().forEach(steps::add);
         }
         if (steps.isEmpty()) return false;
         int[] counts = new int[27];
@@ -278,6 +275,15 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         return false;
     }
 
+    // A bus can serve multiple controllers. Once the tracked recipe matches, only the
+    // displayed batch may reserve carried material, including on a shared bus.
+    static void scopeWindow(Plan plan, Map<ChunkPosition, List<Plan.Step>> matching) {
+        if (!matchesPreview(plan, matching.values())) return;
+        matching.replaceAll((pos, steps) -> plan.focusedBatch.stream()
+                .filter(steps::contains).collect(Collectors.toList()));
+        matching.values().removeIf(List::isEmpty);
+    }
+
     private InputHints() {}
 
     void update(Minecraft mc, Plan plan, RecipeMachines catalog, MachineProbeClient probe) {
@@ -351,6 +357,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 } else {
                     for (ChunkPosition pos : inputs.keySet()) match(player, catalog, pos);
                 }
+                scopeWindow(plan, matching);
             }
             if (!matching.isEmpty() && !readSlots(player) && !changed) return;
             highlighted = Collections.emptyMap();
@@ -377,12 +384,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 } else {
                     snapshot = snapshot.withOpenItems(opened, loaded);
                 }
-                List<Plan.Step> priority = new ArrayList<>(steps);
-                priority.sort(java.util.Comparator.comparingInt(step -> {
-                    int rank = plan.focusedBatch.indexOf(step);
-                    return rank < 0 ? Integer.MAX_VALUE : rank;
-                }));
-                allocation.allocate(snapshot, pos.equals(opened) ? null : opened, priority);
+                allocation.allocate(snapshot, pos.equals(opened) ? null : opened, steps);
             });
             highlighted = allocation.hints;
             focusReady = allocation.assigned(plan.focusedStep());

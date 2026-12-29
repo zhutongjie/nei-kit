@@ -282,6 +282,7 @@ public final class MachineMarkerChecks {
         addPullRecipe(tree, kiln, new ItemStack(Items.diamond, 16), 1,
                 new ItemStack(Items.dye, 8, 1), new ItemStack(Items.dye, 8, 2), new ItemStack(Items.dye, 8, 3));
         addPullRecipe(tree, kiln, new ItemStack(Items.stick), 1, new ItemStack(Items.emerald));
+        addPullRecipe(tree, kiln, new ItemStack(Items.paper), 1, new ItemStack(Items.dye, 16, 1));
         PlanSolver solver = new PlanSolver(tree, Collections.emptySet());
         ItemStack[] inventory = new ItemStack[36];
         inventory[9] = new ItemStack(Items.dye, 24, 1);
@@ -310,6 +311,26 @@ public final class MachineMarkerChecks {
                 && inventory[9].getItemDamage() == 1 && inventory[10].getItemDamage() == 2
                 && inventory[11].getItemDamage() == 3 && inventory[12].stackSize == 16
                 && inventory[13].getItem() == Items.apple, "Kiln surplus follows the batch even from unsorted slots");
+        Plan.Step other = plan.steps.stream().filter(step -> step.items.get(0).icon.getItem() == Items.paper)
+                .findFirst().get();
+        Map<ChunkPosition, List<Plan.Step>> controllers = new HashMap<>();
+        controllers.put(RIGHT, Collections.singletonList(other));
+        InputHints.scopeWindow(plan, controllers);
+        check(controllers.get(RIGHT).contains(other), "An unrelated machine keeps its own input hints");
+        controllers.put(LEFT, Arrays.asList(other, plan.focusedStep()));
+        InputHints.scopeWindow(plan, controllers);
+        check(controllers.size() == 1 && controllers.get(LEFT).equals(plan.focusedBatch),
+                "A shared bus cannot reserve leftovers for a second controller");
+        InputAllocation loading = new InputAllocation(Arrays.asList(Arrays.copyOfRange(inventory, 9, 13)), null);
+        loading.allocate(machine(orderedPort(LEFT, MachineSnapshot.ITEM, 0, Collections.emptyList(), Collections.emptyList())),
+                LEFT, controllers.get(LEFT));
+        check(loading.hints.size() == 3 && !loading.hints.containsKey(inventory[12]),
+                "The kiln's other recipe cannot light up the spare sixteen");
+        Map<Integer, List<InputAllocation.Hint>> loads = new HashMap<>();
+        for (int i = 0; i < 3; i++) loads.put(i, loading.hints.get(inventory[9 + i]));
+        order = InputHints.order(inventory, controllers.get(LEFT), counts, loads, null);
+        check(PreparationLayoutChecks.sortBackpack(inventory, order, counts) && inventory[12].stackSize == 16
+                && counts[0] == 8 && counts[1] == 8 && counts[2] == 8, "Machine sorting preserves the same three portions");
     }
 
     private static void checkSteamManufacturer() {
@@ -397,6 +418,11 @@ public final class MachineMarkerChecks {
         InputHints.order(splitInventory, plan.focusedBatch, new int[27], null, highlights);
         check(!highlights.colors(splitInventory[9], 0).isEmpty() && highlights.colors(splitInventory[11], 0).isEmpty(),
                 "An equal surplus stack in the backpack remains unmarked");
+        Map<ChunkPosition, List<Plan.Step>> matching = new HashMap<>();
+        matching.put(LEFT, plan.steps);
+        InputHints.scopeWindow(plan, matching);
+        check(matching.get(LEFT).equals(plan.focusedBatch) && matching.get(LEFT).size() == 2,
+                "Machine hints retain both compatible products in the same order as the batch preview");
         MachineRecipePanel.Rotation rotation = new MachineRecipePanel.Rotation();
         check(rotation.select(plan.preview, 2, 0, true) == 0 && rotation.select(plan.preview, 2, 4000, false) == 1,
                 "The shared panel starts on the selected product then rotates to its sibling");
