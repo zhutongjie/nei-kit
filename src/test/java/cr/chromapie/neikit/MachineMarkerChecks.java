@@ -1192,6 +1192,13 @@ public final class MachineMarkerChecks {
     }
 
     private static void checkSetupSuggestions() {
+        java.awt.Rectangle bus = new java.awt.Rectangle(232, 97, 176, 166);
+        java.awt.Rectangle popup = new java.awt.Rectangle(233, 126, 174, 106);
+        check(InputHints.setupLabelY(bus, bus, 22, 360) == 56 && InputHints.setupLabelY(bus, popup, 22, 360) == 56,
+                "Opening the circuit selector keeps the recommendation above the input bus title");
+        bus.y = 20;
+        check(InputHints.setupLabelY(bus, popup, 22, 280) == 235 && InputHints.setupLabelY(bus, popup, 22, 245) == -1,
+                "A cramped layout places the label below both panels or omits it");
         ItemStack material = new ItemStack(Items.gold_ingot, 3);
         ItemStack mold = new ItemStack(Items.brick, 0, 5);
         for (int number : new int[] {0, 1, 7, 12, 13, 24}) {
@@ -1202,6 +1209,14 @@ public final class MachineMarkerChecks {
             ReflectionHelper.setPrivateValue(PlanSolver.class, solver, Items.dye, "programmedCircuit");
             Plan waiting = solver.calculate(new ItemStackAmount(), new ItemStackAmount());
             Plan.Step target = diamondStep(waiting);
+            ItemStack ghost = new ItemStack(Items.dye, 0, 1);
+            check(!target.recommends(null, true) && !target.recommends(mold, true),
+                    "An empty ghost slot or unrelated item never confirms the circuit");
+            for (int installed = 0; installed <= 24; installed++) {
+                ghost.setItemDamage(installed);
+                check(target.recommends(ghost, true) == (number == installed),
+                        "A changing zero-count ghost must match the tracked circuit exactly");
+            }
             check(InputHints.setupStep(waiting, Collections.emptyList(), Collections.emptyList()) == target
                     && !waiting.canPreview() && target.recommends(new ItemStack(Items.dye, 1, number), true)
                     && !target.recommends(new ItemStack(Items.dye, 1, (number + 1) % 25), true),

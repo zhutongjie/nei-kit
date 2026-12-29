@@ -17,6 +17,7 @@ import com.cleanroommc.modularui.screen.ModularPanel;
 import com.cleanroommc.modularui.screen.ModularScreen;
 import com.cleanroommc.modularui.widget.sizer.Area;
 import com.cleanroommc.modularui.widgets.layout.Grid;
+import com.cleanroommc.modularui.widgets.slot.ItemSlot;
 
 import codechicken.nei.guihook.GuiContainerManager;
 import gregtech.common.modularui2.widget.GhostCircuitSlotWidget;
@@ -54,24 +55,34 @@ final class SetupHints {
             GuiContainerManager.enable2DRender();
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             highlight(panel, step, circuit, tool, circuits || molds, programmer);
-            drawLabel(gui, panel.getArea(), step, circuit, tool);
+            drawLabel(gui, screen.getMainPanel().getArea(), panel.getArea(), step, circuit, tool);
         } finally {
             GL11.glPopAttrib();
         }
     }
 
+    static int slotColor(IWidget widget, Plan.Step step, boolean circuit, boolean tool, boolean selector) {
+        if (selector) {
+            // The separate "current" readout also uses a slot-like button. Only mark choices.
+            if (!(widget instanceof SlotLikeButtonWidget) || !(widget.getParent() instanceof Grid)) return 0;
+            ItemStack choice = ((SlotLikeButtonWidget) widget).getStackForRecipeViewer();
+            return step.recommends(choice, circuit) ? (circuit ? CIRCUIT : TOOL) : 0;
+        }
+        boolean isCircuit = widget instanceof GhostCircuitSlotWidget;
+        if (isCircuit && !circuit) return 0;
+        if (!isCircuit && (!tool || !(widget instanceof GhostMoldSlotWidget))) return 0;
+        // GT synchronizes a ghost item even when its stack size is zero. Match its actual
+        // type and setting on every draw so scrolling or clearing the slot updates immediately.
+        ItemSlot slot = (ItemSlot) widget;
+        if (slot.getSyncHandler() == null || !step.recommends(slot.getStackForRecipeViewer(), isCircuit)) return 0;
+        return isCircuit ? CIRCUIT : TOOL;
+    }
+
     private static void highlight(IWidget widget, Plan.Step step, boolean circuit, boolean tool,
             boolean selector, boolean programmer) {
         if (!widget.isValid() || !widget.isEnabled()) return;
-        if (selector && widget instanceof SlotLikeButtonWidget) {
-            // Read the displayed item. The integrated-circuit list includes setting zero,
-            // whereas the handheld programmer has buttons 1 through 24.
-            ItemStack shown = ((SlotLikeButtonWidget) widget).getStackForRecipeViewer();
-            if (step.recommends(shown, circuit)) outline(widget.getArea(), circuit ? CIRCUIT : TOOL);
-        } else if (!selector) {
-            if (circuit && widget instanceof GhostCircuitSlotWidget) outline(widget.getArea(), CIRCUIT);
-            if (tool && widget instanceof GhostMoldSlotWidget) outline(widget.getArea(), TOOL);
-        }
+        int color = slotColor(widget, step, circuit, tool, selector);
+        if (color != 0) outline(widget.getArea(), color);
         List<IWidget> children = widget.getChildren();
         if (programmer && widget instanceof Grid && children.size() == 24) {
             for (ItemStack setting : step.circuits) {
@@ -104,16 +115,14 @@ final class SetupHints {
         Gui.drawRect(r - 1, y, r, b, tint);
     }
 
-    private static void drawLabel(GuiContainer gui, Area area, Plan.Step step, boolean circuit, boolean tool) {
+    private static void drawLabel(GuiContainer gui, Area main, Area panel, Plan.Step step, boolean circuit, boolean tool) {
         FontRenderer font = gui.mc.fontRenderer;
         int rows = (circuit ? 1 : 0) + (tool ? step.reusable.size() : 0);
         int line = Math.max(18, font.FONT_HEIGHT + 4);
-        int width = Math.min(gui.width - 4, Math.max(170, area.ex() - area.x()));
+        int width = Math.min(gui.width - 4, Math.max(170, main.width));
         int height = line * rows + 4;
-        int x = Math.max(2, Math.min(gui.width - width - 2, area.mx() - width / 2));
-        int y = area.y() - height - 19;
-        if (y < 2) y = area.ey() + 3;
-        if (y + height > gui.height - 2) y = area.y() - height - 2;
+        int x = Math.max(2, Math.min(gui.width - width - 2, main.mx() - width / 2));
+        int y = InputHints.setupLabelY(main, panel, height, gui.height);
         if (y < 0 || width <= 26) return;
         Gui.drawRect(x, y, x + width, y + height, HudOverlay.PANEL);
         y += 2;

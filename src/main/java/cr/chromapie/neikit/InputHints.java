@@ -685,6 +685,14 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         return null;
     }
 
+    static int setupLabelY(Rectangle main, Rectangle panel, int height, int screenHeight) {
+        // Leave room for the machine's title tab even when the selector opens inside it.
+        int above = Math.min(main.y, panel.y) - height - 19;
+        if (above >= 2) return above;
+        int below = Math.max(main.y + main.height, panel.y + panel.height) + 3;
+        return below + height <= screenHeight - 2 ? below : -1;
+    }
+
     void drawSetup(GuiContainer gui) {
         if ((!Settings.circuitHints && !Settings.showReusableItems) || trackedPlan.state != Plan.State.ACTIVE
                 || !Loader.isModLoaded("gregtech")) return;
