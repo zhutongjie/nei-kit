@@ -247,6 +247,11 @@ public final class MachineRecipePanel extends Widget {
         if (contains(mouseX, mouseY) && mouseY < y + header) {
             lines.add(machine);
             lines.add(product + "  " + rounds);
+            if (Settings.showReusableItems) {
+                for (ItemStack tool : displayed.reusable) {
+                    lines.add(net.minecraft.client.resources.I18n.format("neikit.setup.reusable", tool.getDisplayName()));
+                }
+            }
         }
         return lines;
     }

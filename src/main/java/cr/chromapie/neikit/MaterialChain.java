@@ -31,6 +31,7 @@ public class MaterialChain extends RecipeChainMath {
 
     public MaterialChain(List<BookmarkItem> chain, Set<RecipeId> collapsed) {
         super(ChainRecipe.snapshot(chain), collapsed);
+        restoreSettings(ingredientsByRecipe);
         for (BookmarkItem input : recipeIngredients) {
             if (!input.emptyFactor() && StackInfo.isFluidDisplayItem(input.itemStack)) {
                 fluidHandlers.add(input.recipeId.getHandlerName());
@@ -39,6 +40,22 @@ public class MaterialChain extends RecipeChainMath {
         Comparator<BookmarkItem> order = Comparator.comparing((BookmarkItem item) -> StackInfo.isFluidDisplayItem(item.itemStack))
                 .thenComparingInt(item -> item.permutations.size());
         ingredientsByRecipe.values().forEach(inputs -> inputs.sort(order));
+    }
+
+    // Condensed NEI trees can omit settings from the bookmark rows. Restore them
+    // only in the local recipe definition, so batching and display use the same keys.
+    static void restoreSettings(Map<RecipeId, List<BookmarkItem>> definitions) {
+        definitions.forEach((recipe, inputs) -> {
+            if (!machineRecipe(recipe.getHandlerName()) || inputs.isEmpty()) return;
+            for (ItemStack raw : recipe.getIngredients()) {
+                if (raw == null || raw.stackSize != 0 || StackInfo.isFluidDisplayItem(raw)) continue;
+                if (inputs.stream().anyMatch(input -> input.itemStack.isItemEqual(raw)
+                        || input.permutations.values().stream().anyMatch(raw::isItemEqual))) continue;
+                inputs.add(BookmarkItem.builder(inputs.get(0).groupId, raw).recipeId(recipe)
+                        .type(BookmarkItemType.INGREDIENT).factor(0)
+                        .permutations(BookmarkItem.Builder.generatePermutations(raw)).build());
+            }
+        });
     }
 
     MaterialChain(MaterialChain plan) {

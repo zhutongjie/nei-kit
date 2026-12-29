@@ -59,6 +59,7 @@ final class HudOverlay {
         final String quantity;
         final String status;
         final String shortage;
+        final List<String> tools = new ArrayList<>();
         final String machine;
         final int color;
         final int amountWidth;
@@ -89,10 +90,17 @@ final class HudOverlay {
             String handler = !gather && (first || Settings.statusLabels || !step.inputIcons().isEmpty())
                     ? step.machineLabel() : "";
             int length = font.getStringWidth(handler);
-            int count = step.inputIcons().size();
+            if (first && Settings.showReusableItems) {
+                for (net.minecraft.item.ItemStack tool : step.reusable) {
+                    tools.add(fit(font, I18n.format("neikit.setup.short", tool.getDisplayName()), width - ICON_COLUMN));
+                }
+            }
+            int count = first ? step.circuits.size() : step.inputIcons().size();
             wrap = first && wrapMachine(textWidth, reserved, length, count);
             int available = Math.max(0, wrap ? width : textWidth - reserved);
-            icons = Math.min(count, (available - Math.min(available, length)) / OverlayItems.PITCH);
+            // Leave space for the setting and a recognizable machine name even with a long translation.
+            int minTitle = Math.min(length, first ? 40 : 28);
+            icons = Math.min(count, Math.max(0, available - minTitle) / OverlayItems.PITCH);
             machine = fit(font, handler, available - icons * OverlayItems.PITCH);
             int line = font.FONT_HEIGHT;
             int details = machine.isEmpty() && icons == 0 ? 0 : icons == 0 ? line : Math.max(line, OverlayItems.SIZE);
@@ -104,7 +112,8 @@ final class HudOverlay {
             shortage = first && Settings.nextInput && step.carriedCrafts == 0 && step.missingInput != null
                     ? fit(font, I18n.format("neikit.hud.shortage", step.missingAmount, step.missingInput.getDisplayName()), width)
                     : null;
-            height = 6 + Math.max(OverlayItems.SIZE, lines) + (shortage == null ? 0 : line + 3);
+            height = 6 + Math.max(OverlayItems.SIZE, lines) + tools.size() * Math.max(OverlayItems.PITCH, line + 2)
+                    + (shortage == null ? 0 : line + 3);
         }
     }
 
@@ -214,6 +223,15 @@ final class HudOverlay {
             font.drawStringWithShadow(row.machine, left, top + (row.detailHeight - font.FONT_HEIGHT) / 2, MUTED);
         }
         OverlayItems.drawInputs(step, row.icons, right - row.icons * OverlayItems.PITCH, top + (row.detailHeight - OverlayItems.SIZE) / 2);
+        if (!row.tools.isEmpty()) {
+            int line = Math.max(OverlayItems.PITCH, font.FONT_HEIGHT + 2);
+            int bottom = y + row.height - 3 - (row.shortage == null ? 0 : font.FONT_HEIGHT + 3);
+            for (int i = 0; i < row.tools.size(); i++) {
+                int at = bottom - (row.tools.size() - i) * line;
+                OverlayItems.draw(x + PAD, at + 1, step.reusable.get(i), false, "");
+                font.drawStringWithShadow(row.tools.get(i), x + PAD + ICON_COLUMN, at + (line - font.FONT_HEIGHT) / 2, ACCENT);
+            }
+        }
         if (row.shortage != null) {
             font.drawStringWithShadow(row.shortage, x + PAD, y + row.height - font.FONT_HEIGHT - 3, WAITING);
         }

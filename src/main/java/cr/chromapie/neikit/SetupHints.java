@@ -1,0 +1,124 @@
+package cr.chromapie.neikit;
+
+import java.util.List;
+
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.inventory.GuiContainer;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.item.ItemStack;
+
+import org.lwjgl.opengl.GL11;
+
+import com.cleanroommc.modularui.api.IMuiScreen;
+import com.cleanroommc.modularui.api.widget.IWidget;
+import com.cleanroommc.modularui.screen.ModularPanel;
+import com.cleanroommc.modularui.screen.ModularScreen;
+import com.cleanroommc.modularui.widget.sizer.Area;
+import com.cleanroommc.modularui.widgets.layout.Grid;
+
+import codechicken.nei.guihook.GuiContainerManager;
+import gregtech.common.modularui2.widget.GhostCircuitSlotWidget;
+import gregtech.common.modularui2.widget.GhostMoldSlotWidget;
+import gregtech.common.modularui2.widget.SlotLikeButtonWidget;
+
+/** Read-only settings for GT machines, input buses and their selection dialogs. */
+final class SetupHints {
+    private static final int CIRCUIT = 0xFFDF69;
+    private static final int TOOL = 0x83ECE4;
+
+    private SetupHints() {}
+
+    static void draw(GuiContainer gui, Plan.Step step, boolean matched, boolean bus) {
+        boolean circuit = Settings.circuitHints && !step.circuits.isEmpty();
+        boolean tool = Settings.showReusableItems && !step.reusable.isEmpty();
+        if (!circuit && !tool) return;
+        ModularScreen screen = ((IMuiScreen) gui).getScreen();
+        if (screen == null) return;
+        ModularPanel panel = screen.getPanelManager().getTopMostPanel();
+        if (panel == null || !panel.isValid()) return;
+        String name = panel.getName();
+        boolean programmer = "circuit_programmer".equals(name);
+        boolean circuits = programmer || "programmed_circuit".equals(name) || "circuit_selector".equals(name);
+        boolean molds = "mold_selector".equals(name);
+        if (circuits) tool = false;
+        else if (molds) circuit = false;
+        else if (panel != screen.getMainPanel() || !matched && !bus) return;
+        if (!circuit && !tool) return;
+
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        try {
+            GuiContainerManager.enable2DRender();
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            highlight(panel, step, circuit, tool, circuits || molds, programmer);
+            drawLabel(gui, panel.getArea(), step, circuit, tool);
+        } finally {
+            GL11.glPopAttrib();
+        }
+    }
+
+    private static void highlight(IWidget widget, Plan.Step step, boolean circuit, boolean tool,
+            boolean selector, boolean programmer) {
+        if (!widget.isValid() || !widget.isEnabled()) return;
+        if (selector && widget instanceof SlotLikeButtonWidget) {
+            // Read the displayed item. The integrated-circuit list includes setting zero,
+            // whereas the handheld programmer has buttons 1 through 24.
+            ItemStack shown = ((SlotLikeButtonWidget) widget).getStackForRecipeViewer();
+            if (step.recommends(shown, circuit)) outline(widget.getArea(), circuit ? CIRCUIT : TOOL);
+        } else if (!selector) {
+            if (circuit && widget instanceof GhostCircuitSlotWidget) outline(widget.getArea(), CIRCUIT);
+            if (tool && widget instanceof GhostMoldSlotWidget) outline(widget.getArea(), TOOL);
+        }
+        List<IWidget> children = widget.getChildren();
+        if (programmer && widget instanceof Grid && children.size() == 24) {
+            for (ItemStack setting : step.circuits) {
+                int number = setting.getItemDamage();
+                if (number >= 1 && number <= children.size()) outline(children.get(number - 1).getArea(), CIRCUIT);
+            }
+            return;
+        }
+        for (IWidget child : children) highlight(child, step, circuit, tool, selector, programmer);
+    }
+
+    private static void outline(Area cell, int color) {
+        int x = cell.x(), y = cell.y(), r = cell.ex(), b = cell.ey();
+        int tint = 0xFF000000 | color;
+        Gui.drawRect(x, y, r, y + 1, tint);
+        Gui.drawRect(x, b - 1, r, b, tint);
+        Gui.drawRect(x, y, x + 1, b, tint);
+        Gui.drawRect(r - 1, y, r, b, tint);
+    }
+
+    private static void drawLabel(GuiContainer gui, Area area, Plan.Step step, boolean circuit, boolean tool) {
+        FontRenderer font = gui.mc.fontRenderer;
+        int rows = (circuit ? 1 : 0) + (tool ? step.reusable.size() : 0);
+        int line = Math.max(18, font.FONT_HEIGHT + 4);
+        int width = Math.min(gui.width - 4, Math.max(170, area.ex() - area.x()));
+        int height = line * rows + 4;
+        int x = Math.max(2, Math.min(gui.width - width - 2, area.mx() - width / 2));
+        int y = area.y() - height - 19;
+        if (y < 2) y = area.ey() + 3;
+        if (y + height > gui.height - 2) y = area.y() - height - 2;
+        if (y < 0 || width <= 26) return;
+        Gui.drawRect(x, y, x + width, y + height, HudOverlay.PANEL);
+        y += 2;
+        if (circuit) {
+            row(font, step.circuits.get(0), I18n.format("neikit.circuit.recommended", step.circuitSuffix),
+                    x, y, width, line, CIRCUIT);
+            y += line;
+        }
+        if (tool) {
+            for (ItemStack stack : step.reusable) {
+                row(font, stack, I18n.format("neikit.setup.reusable", stack.getDisplayName()),
+                        x, y, width, line, TOOL);
+                y += line;
+            }
+        }
+    }
+
+    private static void row(FontRenderer font, ItemStack icon, String label, int x, int y, int width, int line, int color) {
+        Gui.drawRect(x, y, x + 2, y + line, 0xFF000000 | color);
+        OverlayItems.draw(x + 5, y + (line - 16) / 2, icon, false, "");
+        HudOverlay.text(font, label, x + 24, y + (line - font.FONT_HEIGHT) / 2, width - 28, color);
+    }
+}

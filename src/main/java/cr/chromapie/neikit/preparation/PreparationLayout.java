@@ -33,7 +33,7 @@ final class PreparationLayout {
         Map<RecipeId, List<Cell>> groups = new LinkedHashMap<>();
         Map<String, List<Ingredient>> variants = new HashMap<>();
         for (BookmarkItem input : ingredients) {
-            if (input.recipeId == null || input.getMultiplier() <= 0) continue;
+            if (input.recipeId == null || input.emptyFactor() || input.getMultiplier() <= 0) continue;
             if (machine != null && !machine.equals(input.recipeId.getHandlerName())) continue;
             groups.computeIfAbsent(input.recipeId, key -> new ArrayList<>());
             if (StackInfo.isFluidDisplayItem(input.itemStack)) continue;
@@ -187,7 +187,7 @@ final class PreparationLayout {
 
         Ingredient(BookmarkItem input) {
             item = input;
-            remaining = input.emptyFactor() ? input.fluidCellAmount : input.getAmount();
+            remaining = input.getAmount();
         }
     }
 }

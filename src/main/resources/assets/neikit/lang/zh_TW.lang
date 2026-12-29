@@ -112,6 +112,8 @@ neikit.preparation.open=開啟備料區
 neikit.preparation.sort=配方排序
 neikit.preparation.select_tree=請先在 NEI 開啟要使用的合成樹，再回到備料區。
 neikit.preparation.no_batch=目前篩選下沒有可提取的完整批次，請檢查背包已有材料、剩餘空間和缺料提示。
+neikit.setup.short=複用 %s
+neikit.setup.reusable=複用（不消耗） %s
 neikit.circuit.recommended=建議選擇電路 %s
 
 neikit.config.hud.statusLabels=顯示狀態標籤和色條
@@ -138,7 +140,7 @@ neikit.config.machines.animatedFrame.tooltip=關閉後保留材料底色，隱�
 neikit.config.machines.tintPercent=材料底色不透明度（％）
 neikit.config.machines.tintPercent.tooltip=設為 0 隱藏底色，100 為完全不透明。
 neikit.config.machines.circuitHints=編程器電路選擇提示
-neikit.config.machines.circuitHints.tooltip=在編程器中顯示追蹤配方需要的電路編號。
+neikit.config.machines.circuitHints.tooltip=在編程器、機械輸入槽及電路選擇視窗顯示配方所需的電路編號。
 neikit.hud.status.partial=部分可做
 neikit.hud.shortage=一輪還差 %s × %s
 neikit.config.hud.nextInput=提示一輪缺少的材料

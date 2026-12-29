@@ -128,6 +128,8 @@ neikit.preparation.open=Open preparation area
 neikit.preparation.sort=Sort by recipe
 neikit.preparation.select_tree=Open a crafting tree in NEI, then return to preparation.
 neikit.preparation.no_batch=No complete batch to take. Check the filter, carried items, free space and missing materials.
+neikit.setup.short=Reuse %s
+neikit.setup.reusable=Reusable · %s (not consumed)
 neikit.circuit.recommended=Recommended circuit %s
 
 neikit.config.hud.statusLabels=Show status labels and bars
@@ -154,7 +156,7 @@ neikit.config.machines.animatedFrame.tooltip=Disable to keep only the background
 neikit.config.machines.tintPercent=Background opacity (percent)
 neikit.config.machines.tintPercent.tooltip=0 hides the tint and 100 makes it opaque.
 neikit.config.machines.circuitHints=Programmer circuit hint
-neikit.config.machines.circuitHints.tooltip=Show the tracked circuit number in the programmer.
+neikit.config.machines.circuitHints.tooltip=Show the circuit setting on programmers, machine inputs and selection panels.
 neikit.hud.status.partial=Partial
 neikit.hud.shortage=Need %s × %s for one craft
 neikit.config.hud.nextInput=Show first missing ingredient

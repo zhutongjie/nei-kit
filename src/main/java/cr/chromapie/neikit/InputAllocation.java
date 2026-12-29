@@ -28,15 +28,9 @@ public final class InputAllocation {
     private Plan.Step first;
     private final List<ItemStack> carried;
     private final ItemStack cursor;
-    private final List<ItemStack> virtualMolds;
 
     InputAllocation(List<ItemStack> inventory, ItemStack cursor) {
-        this(inventory, cursor, Collections.emptyList());
-    }
-
-    InputAllocation(List<ItemStack> inventory, ItemStack cursor, List<ItemStack> virtualMolds) {
         this.cursor = cursor;
-        this.virtualMolds = virtualMolds;
         carried = new ArrayList<>(inventory.size() + 1);
         if (cursor != null) carried.add(cursor);
         carried.addAll(inventory);
@@ -164,20 +158,12 @@ public final class InputAllocation {
         boolean prepare(Plan.Step step, boolean ordered) {
             List<Demand> items = new ArrayList<>();
             List<Demand> fluids = new ArrayList<>();
-            List<Demand> tools = new ArrayList<>();
             if (ordered) {
                 if (step.orderedInputs.isEmpty()) return false;
                 for (OrderedInput input : step.orderedInputs) {
+                    if (input.perCraft == 0) continue;
                     Port target = ports.stream().filter(port -> physical(port) && port.canRoute(input.kind)
                             && port.index == input.index).findFirst().orElse(null);
-                    if (input.perCraft == 0) {
-                        if (input.item != null && target != null && target.items.isEmpty()) {
-                            Demand tool = new Demand(input.alternatives, Collections.emptyList(), 0, 0);
-                            targets.put(tool, target);
-                            tools.add(tool);
-                        }
-                        continue;
-                    }
                     if (target == null) return false;
                     Demand demand = orderedDemand(input, target, rounds);
                     if (demand == null) return false;
@@ -193,35 +179,11 @@ public final class InputAllocation {
                             demand = new Demand(demand.items, demand.fluids, demand.requested / step.crafts * rounds, 0);
                         }
                         (demand.originalFluid == null ? items : fluids).add(demand);
-                    } else if (demand.originalItem != null) {
-                        tools.add(demand);
                     }
                 }
             }
-            if (!satisfy(items, false) || !satisfy(fluids, true)) return false;
-            for (Demand tool : tools) {
-                if (step.circuits.stream().noneMatch(tool::matches) && virtualMolds.stream().noneMatch(tool::matches)) {
-                    suggestTool(tool);
-                }
-            }
-            return true;
-        }
-
-        // A reusable tool can be suggested only from stock left after all consumed inputs are covered.
-        private void suggestTool(Demand tool) {
-            Port target = targets.get(tool);
-            if (!accepts(target, false)) return;
-            for (Port port : ports) {
-                if (!physical(port) || target != null && port != target) continue;
-                for (ItemStack stack : port.items) {
-                    if (remaining(stack, stack.stackSize) > 0 && tool.matches(stack)) return;
-                }
-            }
-            for (ItemStack stack : carried) {
-                if (remaining(stack, stack.stackSize) <= 0 || !tool.matches(stack)) continue;
-                if (stack != cursor) toLoad.putIfAbsent(stack, 1L);
-                return;
-            }
+            // Zero-count settings are shown separately. They never reserve a slot or a physical item.
+            return (!items.isEmpty() || !fluids.isEmpty()) && satisfy(items, false) && satisfy(fluids, true);
         }
 
         private Demand orderedDemand(OrderedInput input, Port port, long crafts) {

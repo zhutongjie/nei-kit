@@ -261,6 +261,7 @@ public final class CraftableMaterialPull {
             RecipeId recipe = order.get(i);
             int next = depth.get(recipe) + 1;
             for (BookmarkItem input : chain.inputs(recipe)) {
+                if (input.emptyFactor()) continue;
                 BookmarkItem producer = chain.preferredItems.get(input);
                 if (producer != null && !recipe.equals(producer.recipeId) && depth.containsKey(producer.recipeId)) {
                     depth.merge(producer.recipeId, next, Math::max);
@@ -283,6 +284,7 @@ public final class CraftableMaterialPull {
             return;
         }
         for (BookmarkItem ingredient : chain.inputs(recipe)) {
+            if (ingredient.emptyFactor()) continue;
             BookmarkItem producer = chain.preferredItems.get(ingredient);
             if (producer != null && pending.containsKey(producer.recipeId)) {
                 addInDependencyOrder(producer.recipeId, chain, pending, visited, order);

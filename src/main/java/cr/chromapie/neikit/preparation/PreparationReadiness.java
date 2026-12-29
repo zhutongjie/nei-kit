@@ -209,6 +209,7 @@ final class PreparationReadiness {
             initialItems.clear();
             refresh();
             preferredItems.forEach((input, output) -> {
+                if (input.emptyFactor()) return;
                 Step consumer = steps.get(input.recipeId);
                 if (consumer == null) return;
                 Step producer = steps.get(output.recipeId);

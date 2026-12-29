@@ -1,8 +1,6 @@
 package cr.chromapie.neikit;
 
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 import java.util.Set;
 import java.util.LinkedHashSet;
 
@@ -20,7 +18,6 @@ import net.minecraft.tileentity.TileEntity;
 import com.cleanroommc.modularui.factory.GuiData;
 import com.cleanroommc.modularui.factory.PosGuiData;
 import com.cleanroommc.modularui.screen.ModularContainer;
-import com.cleanroommc.modularui.value.sync.ModularSyncManager;
 import com.cleanroommc.modularui.widgets.slot.ModularSlot;
 import com.gtnewhorizons.modularui.common.internal.wrapper.BaseSlot;
 
@@ -72,22 +69,8 @@ final class MachineWindow {
         return isGregTech(tile) && GregTech.multiblock(tile);
     }
 
-    static List<ItemStack> virtualMolds(Container container) {
-        if (!Preparation.enabled || !Modular.hasMoldSelector(container)) return Collections.emptyList();
-        return GtnrMolds.CATALOG;
-    }
-
-    private static final class GtnrMolds {
-        static final List<ItemStack> CATALOG = load();
-
-        private static List<ItemStack> load() {
-            try {
-                Class<?> manager = Class.forName("com.xyp.gtneverreset.common.me.MoldDataManager");
-                return Arrays.asList((ItemStack[]) manager.getMethod("getMolds").invoke(null));
-            } catch (ReflectiveOperationException | LinkageError e) {
-                return Collections.emptyList();
-            }
-        }
+    static boolean inputBus(TileEntity tile) {
+        return isGregTech(tile) && GregTech.inputBus(tile);
     }
 
     static boolean interactive(Slot slot, EntityPlayer player) {
@@ -110,16 +93,6 @@ final class MachineWindow {
     private static final class Modular {
         static boolean isModular(Container container) {
             return container instanceof ModularContainer;
-        }
-
-        static boolean hasMoldSelector(Container container) {
-            if (!isModular(container) || !Loader.isModLoaded("gtneverreset")) return false;
-            ModularContainer modular = (ModularContainer) container;
-            if (modular.isClientOnly()) return false;
-            ModularSyncManager sync = modular.getSyncManager();
-            // GTNR registers these on single machines and crafting input hatches respectively.
-            return sync.findSyncHandlerNullable("gtnrVirtualMold") != null
-                    || sync.findSyncHandlerNullable("ghostMoldIndex") != null;
         }
 
         static TileEntity tile(Container container) {
@@ -166,6 +139,11 @@ final class MachineWindow {
                 NeiKit.LOG.debug("Unable to read recipe maps for " + meta.getClass().getName(), unavailable);
             }
             return ids;
+        }
+
+        static boolean inputBus(TileEntity tile) {
+            IMetaTileEntity meta = ((IGregTechTileEntity) tile).getMetaTileEntity();
+            return meta instanceof MTEHatchInputBus || meta instanceof IDualInputHatch;
         }
 
         static boolean multiblock(TileEntity tile) {

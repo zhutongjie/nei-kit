@@ -104,6 +104,7 @@ public final class Plan {
         final String handler;
         final String circuitSuffix;
         final transient List<ItemStack> circuits;
+        final transient List<ItemStack> reusable;
         private final transient List<ItemStack> inputIcons;
         final transient List<MachineReadiness.Demand> machineDemands;
         final transient List<MachineReadiness.OrderedInput> orderedInputs;
@@ -125,6 +126,7 @@ public final class Plan {
             this.handlerId = handlerId;
             this.handler = handler;
             this.circuits = Collections.unmodifiableList(circuits);
+            this.reusable = Collections.unmodifiableList(reusableItems);
             if (reusableItems.isEmpty()) {
                 inputIcons = this.circuits;
             } else {
@@ -147,6 +149,14 @@ public final class Plan {
                 List<MachineReadiness.OrderedInput> orderedInputs) {
             this(status, crafts, handlerId, handler, circuits, reusableItems, items, machineDemands, orderedInputs,
                     Collections.emptyList(), 0);
+        }
+
+        boolean recommends(ItemStack candidate, boolean circuit) {
+            if (candidate == null) return false;
+            for (ItemStack setting : circuit ? circuits : reusable) {
+                if (circuit ? setting.isItemEqual(candidate) : StackInfo.equalItemAndNBT(setting, candidate, true)) return true;
+            }
+            return false;
         }
 
         List<ItemStack> inputIcons() {

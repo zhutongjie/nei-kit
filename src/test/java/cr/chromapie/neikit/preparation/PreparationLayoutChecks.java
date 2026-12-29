@@ -533,16 +533,15 @@ public final class PreparationLayoutChecks {
         List<PreparationLayout.Credit> taken = Collections.singletonList(new PreparationLayout.Credit(last, component));
         Cell[] page = PreparationLayout.build(stored, 27, demand.recipeIngredients, taken).get(0);
         check(last.equals(page[0].recipe), "Restaged components keep the target recipe after its share was withdrawn");
-        check(last.equals(page[1].recipe), "Nonconsumed inputs belong to the final recipe");
+        check(page[1].recipe == null && page[1].source == 1, "Reusable tools remain in loose stock");
         Cell[] restored = PreparationLayout.build(new ItemStack[] {StockMoves.copyWithCount(component, 3), tool}, 27,
                 demand.recipeIngredients, taken).get(0);
-        check(last.equals(restored[0].recipe) && restored[0].amount == 1 && restored[2].recipe == null
-                && restored[2].amount == 2, "Returning stock never restores more than the credited amount");
+        check(last.equals(restored[0].recipe) && restored[0].amount == 1 && restored[1].recipe == null
+                && restored[1].source == 0 && restored[1].amount == 2 && restored[2].source == 1, "Returning stock never restores more than the credited amount");
         demand.count(ItemStackAmount.of(Arrays.asList(stored)), Collections.emptyList(), MachineFluids.EMPTY, Collections.emptyList());
         Step target = demand.steps.get(last);
-        check(target.materialStatus(page[0].variant) == MaterialStatus.READY
-                        && target.materialStatus(page[1].variant) == MaterialStatus.BASE,
-                "Only the restaged component has a recipe when both it and a nonconsumed tool are on hand");
+        check(target.materialStatus(page[0].variant) == MaterialStatus.READY,
+                "The restaged component stays ready independently of its reusable tool");
     }
 
     private static RecipeId recipe(ItemStack result, ItemStack... inputs) {

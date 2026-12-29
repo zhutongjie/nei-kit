@@ -233,32 +233,6 @@ public final class PreparationClient {
         return gui instanceof PreparationScreen;
     }
 
-    public static void drawCircuitHint(GuiContainer gui, String settings, List<ItemStack> circuits) {
-        if (!(gui instanceof IMuiScreen)) return;
-        com.cleanroommc.modularui.screen.ModularPanel panel = ((IMuiScreen) gui).getScreen().getMainPanel();
-        if (panel == null || !"circuit_programmer".equals(panel.getName())) return;
-        String text = net.minecraft.client.resources.I18n.format("neikit.circuit.recommended", settings);
-        int x = panel.getArea().mx() - gui.mc.fontRenderer.getStringWidth(text) / 2;
-        gui.mc.fontRenderer.drawStringWithShadow(text, x, panel.getArea().y() + 6, 0xFFFF67);
-        // GregTech's programmer numbers its two rows of twelve buttons from 1 to 24.
-        for (IWidget widget : panel.getChildren()) {
-            if (!(widget instanceof com.cleanroommc.modularui.widgets.layout.Grid)) continue;
-            List<IWidget> buttons = widget.getChildren();
-            if (buttons.size() != 24) continue;
-            for (ItemStack circuit : circuits) {
-                int number = circuit.getItemDamage();
-                if (number < 1 || number > buttons.size()) continue;
-                com.cleanroommc.modularui.widget.sizer.Area cell = buttons.get(number - 1).getArea();
-                int left = cell.x(), top = cell.y(), right = cell.ex(), bottom = cell.ey();
-                int color = 0xFFFFDF42;
-                net.minecraft.client.gui.Gui.drawRect(left, top, right, top + 2, color);
-                net.minecraft.client.gui.Gui.drawRect(left, bottom - 2, right, bottom, color);
-                net.minecraft.client.gui.Gui.drawRect(left, top, left + 2, bottom, color);
-                net.minecraft.client.gui.Gui.drawRect(right - 2, top, right, bottom, color);
-            }
-        }
-    }
-
     public static boolean isModularScreen(GuiScreen gui) {
         return gui instanceof IMuiScreen;
     }

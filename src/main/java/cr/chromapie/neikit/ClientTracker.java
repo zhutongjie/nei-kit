@@ -102,6 +102,13 @@ public final class ClientTracker {
     }
 
     @SubscribeEvent
+    public void onSetupDraw(GuiScreenEvent.DrawScreenEvent.Post event) {
+        if (Preparation.enabled && event.gui instanceof GuiContainer && event.gui == Minecraft.getMinecraft().currentScreen) {
+            InputHints.INSTANCE.drawSetup((GuiContainer) event.gui);
+        }
+    }
+
+    @SubscribeEvent
     public void onTreeOpened(GuiScreenEvent.InitGuiEvent.Post event) {
         Minecraft mc = Minecraft.getMinecraft();
         if (event.gui == mc.currentScreen && event.gui instanceof GuiCraftingTree && NEIClientConfig.world != null) {
@@ -282,7 +289,7 @@ public final class ClientTracker {
         }
         boolean tracking = snapshotEnabled && (Settings.hudEnabled || Settings.machineMarkers || Settings.inputHints
                 || Settings.inventoryHints || Settings.inventoryPreview || Settings.machinePreview
-                || Preparation.enabled && (Settings.circuitHints || InputHints.INSTANCE.sortBound()) || lan.isOpen());
+                || Preparation.enabled && (Settings.circuitHints || Settings.showReusableItems || InputHints.INSTANCE.sortBound()) || lan.isOpen());
         boolean scheduled = ticksUntilRefresh-- <= 0;
         scheduled |= tracking && (!language.equals(selection.language) || plan == Plan.SNAPSHOT_OFF);
         if (scheduled) {

@@ -232,7 +232,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         if (variants.isEmpty()) return 0;
         int unit = variants.get(0).stackSize;
         long rounds = Math.max(1, step.carriedCrafts);
-        return unit == 0 ? 1 : Math.min(rounds, Integer.MAX_VALUE / unit) * unit;
+        return unit <= 0 ? 0 : Math.min(rounds, Integer.MAX_VALUE / unit) * unit;
     }
 
     // An earlier flexible input must not consume the only stack a later input accepts.
@@ -430,7 +430,6 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         final TileEntity tile;
         final ChunkPosition opened;
         final boolean watch;
-        final List<ItemStack> virtualMolds;
         private Map<ItemStack, List<Hint>> highlighted = Collections.emptyMap();
         private final Map<ChunkPosition, List<Plan.Step>> matching = new LinkedHashMap<>();
         private final BitSet seenPlayer = new BitSet();
@@ -449,7 +448,6 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             this.tile = tile;
             opened = tile == null ? new ChunkPosition(0, 0, 0) : new ChunkPosition(tile.xCoord, tile.yCoord, tile.zCoord);
             watch = MachineWindow.isGregTech(tile) || tile instanceof IFluidHandler;
-            virtualMolds = MachineWindow.virtualMolds(container);
         }
 
         void update(EntityPlayer player, Plan current, RecipeMachines catalog, Map<ChunkPosition, MachineSnapshot> inputs,
@@ -483,7 +481,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 } else loaded.add(stacks[i]);
             }
             List<ItemStack> inventory = new ArrayList<>(carried.values());
-            allocation = new InputAllocation(inventory, cursor, virtualMolds);
+            allocation = new InputAllocation(inventory, cursor);
             matching.forEach((pos, steps) -> {
                 MachineSnapshot snapshot = inputs.get(pos);
                 if (snapshot == null) {
@@ -668,12 +666,36 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     @Override public void postRenderObjects(GuiContainer gui, int x, int y) {
         if (!Preparation.enabled || gui != Minecraft.getMinecraft().currentScreen) return;
         PreparationClient.drawNotice(gui);
-        List<Plan.Step> batch = machineBatch(gui);
-        Plan.Step focusedStep = batch.isEmpty() ? trackedPlan.focusedStep() : batch.get(0);
-        if (Settings.circuitHints && focusedStep != null && !focusedStep.circuits.isEmpty()) {
-            PreparationClient.drawCircuitHint(gui, focusedStep.circuitSuffix, focusedStep.circuits);
-        }
     }
+
+    // A programmer has no tile; a bus can have a matching recipe before it has a complete load.
+    static Plan.Step setupStep(Plan plan, List<Plan.Step> ready, java.util.Collection<List<Plan.Step>> matches) {
+        if (!ready.isEmpty()) return ready.get(0);
+        if (!matches.isEmpty()) {
+            for (List<Plan.Step> steps : matches) {
+                if (!steps.isEmpty()) return steps.get(0);
+            }
+            return null;
+        }
+        if (plan.focusedStep() != null) return plan.focusedStep();
+        for (Plan.Step step : plan.displaySteps) {
+            if (step.recipeId != null) return step;
+        }
+        return null;
+    }
+
+    void drawSetup(GuiContainer gui) {
+        if ((!Settings.circuitHints && !Settings.showReusableItems) || trackedPlan.state != Plan.State.ACTIVE
+                || !PreparationClient.isModularScreen(gui) || !cpw.mods.fml.common.Loader.isModLoaded("gregtech")) return;
+        Window current = gui == screen && window != null && window.container == gui.inventorySlots ? window : null;
+        boolean matched = current != null && !current.matching.isEmpty();
+        Plan.Step step = setupStep(trackedPlan, machineBatch(gui),
+                matched ? current.matching.values() : Collections.emptyList());
+        if (step == null) return;
+        boolean bus = current != null && MachineWindow.inputBus(current.tile);
+        SetupHints.draw(gui, step, matched, bus);
+    }
+
     @Override public void onKeyTyped(GuiContainer gui, char key, int code) {}
     @Override public boolean lastKeyTyped(GuiContainer gui, char key, int code) { return false; }
     @Override public void onMouseClicked(GuiContainer gui, int x, int y, int button) {}

@@ -50,6 +50,7 @@ final class PlanSolver extends RecipeChainMath {
 
     PlanSolver(List<BookmarkItem> chainItems, Set<RecipeId> collapsedRecipes) {
         super(ChainRecipe.snapshot(chainItems), collapsedRecipes);
+        MaterialChain.restoreSettings(ingredientsByRecipe);
     }
 
     Plan calculate(ItemStackAmount inventory, ItemStackAmount staged) {
@@ -238,6 +239,7 @@ final class PlanSolver extends RecipeChainMath {
     private List<Plan.Step> gatherSteps() {
         ItemStackAmount missing = new ItemStackAmount();
         for (BookmarkItem input : recipeIngredients) {
+            if (input.emptyFactor()) continue;
             // Match the NEI tree's missing-ingredient section, including alternative stacks and fluid cells.
             if (requiredAmount.containsKey(preferredItems.get(input))) {
                 continue;
@@ -267,11 +269,31 @@ final class PlanSolver extends RecipeChainMath {
         final int color;
 
         Definition(RecipeId recipe) {
-            circuits = circuits(recipe);
-            tools = reusableItems(recipe);
+            circuits = new ArrayList<>();
+            tools = new ArrayList<>();
+            List<BookmarkItem> ingredients = ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList());
+            for (BookmarkItem input : ingredients) {
+                if (!input.emptyFactor()) continue;
+                // Do not invent a setting for a slot that accepts several circuit numbers.
+                if (input.itemStack.getItem() == programmedCircuit && input.permutations.values().stream()
+                        .anyMatch(variant -> !variant.isItemEqual(input.itemStack))) continue;
+                addSetting(input.itemStack);
+            }
             ordered = orderedInputs(recipe);
             inputs = sortInputs(recipe, ordered);
             color = Plan.recipeColor(recipe);
+        }
+
+        private void addSetting(ItemStack stack) {
+            if (StackInfo.isFluidDisplayItem(stack)) return;
+            if (stack.getItem() == programmedCircuit) {
+                int number = stack.getItemDamage();
+                if (number >= 0 && number <= 24 && circuits.stream().noneMatch(stack::isItemEqual)) {
+                    circuits.add(icon(stack));
+                }
+            } else if (tools.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) {
+                tools.add(icon(stack));
+            }
         }
     }
 
@@ -311,12 +333,12 @@ final class PlanSolver extends RecipeChainMath {
     private List<List<ItemStack>> sortInputs(RecipeId recipe, List<MachineReadiness.OrderedInput> ordered) {
         List<List<ItemStack>> inputs = new ArrayList<>();
         for (MachineReadiness.OrderedInput input : ordered) {
-            if (input.item == null || input.perCraft == 0 && input.item.getItem() == programmedCircuit) continue;
+            if (input.item == null || input.perCraft <= 0) continue;
             inputs.add(sortVariants(input.alternatives, input.perCraft));
         }
         if (inputs.isEmpty()) {
             for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-                if (input.emptyFactor() && input.itemStack.getItem() == programmedCircuit) continue;
+                if (input.emptyFactor()) continue;
                 inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor)));
             }
         }
@@ -345,38 +367,11 @@ final class PlanSolver extends RecipeChainMath {
         Map<BookmarkItem, Long> requested = machineRequested.getOrDefault(recipe, Collections.emptyMap());
         List<MachineReadiness.Demand> demands = new ArrayList<>();
         for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
+            if (input.emptyFactor()) continue;
             demands.add(new MachineReadiness.Demand(input, requested.getOrDefault(input, 0L),
                     shortages.getOrDefault(input, 0L), preparationUsed.getOrDefault(input, 0L)));
         }
         return demands;
-    }
-
-    private List<ItemStack> circuits(RecipeId recipe) {
-        Map<Integer, ItemStack> settings = new LinkedHashMap<>();
-        for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-            ItemStack stack = input.itemStack;
-            // NEI retains zero-count circuits. GregTech uses metadata 0 through 24 for their settings.
-            if (stack.getItem() == programmedCircuit) {
-                int setting = stack.getItemDamage();
-                if (setting >= 0 && setting <= 24 && input.permutations.values().stream()
-                        .allMatch(variant -> variant.getItem() == programmedCircuit && variant.getItemDamage() == setting)) {
-                    settings.computeIfAbsent(setting, key -> icon(stack));
-                }
-            }
-        }
-        return new ArrayList<>(settings.values());
-    }
-
-    private List<ItemStack> reusableItems(RecipeId recipe) {
-        List<ItemStack> items = new ArrayList<>();
-        for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-            ItemStack stack = input.itemStack;
-            if (input.emptyFactor() && stack.getItem() != programmedCircuit && !StackInfo.isFluidDisplayItem(stack)
-                    && items.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) {
-                items.add(icon(stack));
-            }
-        }
-        return items;
     }
 
     private static ItemStack icon(ItemStack stack) {
