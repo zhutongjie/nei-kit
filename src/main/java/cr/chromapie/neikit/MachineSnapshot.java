@@ -16,6 +16,8 @@ final class MachineSnapshot {
     static final int CONTROLLER_SLOT = -3;
     static final int DIRECT_DUAL_INPUT = -4;
 
+    // Only world probes carry the pending outputs. They must never count as input stock.
+    final Process process;
     final boolean formed;
     final boolean separated;
     final boolean ordered;
@@ -33,6 +35,12 @@ final class MachineSnapshot {
 
     MachineSnapshot(boolean formed, boolean separated, boolean ordered, int structureVersion,
             List<ChunkPosition> structure, List<Port> ports) {
+        this(formed, separated, ordered, structureVersion, structure, ports, null);
+    }
+
+    MachineSnapshot(boolean formed, boolean separated, boolean ordered, int structureVersion,
+            List<ChunkPosition> structure, List<Port> ports, Process process) {
+        this.process = process;
         this.formed = formed;
         this.separated = separated;
         this.ordered = ordered;
@@ -42,7 +50,7 @@ final class MachineSnapshot {
     }
 
     MachineSnapshot withStructure(List<ChunkPosition> members) {
-        return new MachineSnapshot(formed, separated, ordered, structureVersion, members, ports);
+        return new MachineSnapshot(formed, separated, ordered, structureVersion, members, ports, process);
     }
 
     MachineSnapshot withOpenItems(ChunkPosition opened, List<ItemStack> items) {
@@ -55,10 +63,11 @@ final class MachineSnapshot {
             }
             updated.add(port);
         }
-        return new MachineSnapshot(formed, separated, ordered, structureVersion, structure, updated);
+        return new MachineSnapshot(formed, separated, ordered, structureVersion, structure, updated, process);
     }
 
     boolean sameContents(MachineSnapshot other) {
+        if (process == null ? other.process != null : !process.sameContents(other.process)) return false;
         if (formed != other.formed || separated != other.separated || ordered != other.ordered
                 || structureVersion != other.structureVersion || ports.size() != other.ports.size()) {
             return false;
@@ -69,6 +78,27 @@ final class MachineSnapshot {
             }
         }
         return true;
+    }
+
+    static final class Process {
+        final int percent;
+        final List<ItemStack> items;
+        final List<FluidStack> fluids;
+
+        Process(int percent, List<ItemStack> items, List<FluidStack> fluids) {
+            this.percent = percent;
+            this.items = items;
+            this.fluids = fluids;
+        }
+
+        static int progress(boolean active, int elapsed, int duration) {
+            if (!active || elapsed < 0 || duration <= 0 || elapsed >= duration) return -1;
+            return (int) (100L * elapsed / duration);
+        }
+
+        boolean sameContents(Process other) {
+            return other != null && percent == other.percent && sameStacks(items, fluids, other.items, other.fluids);
+        }
     }
 
     static final class Port {
@@ -105,23 +135,24 @@ final class MachineSnapshot {
 
         private boolean sameContents(Port other) {
             if (!pos.equals(other.pos) || kinds != other.kinds || color != other.color || buffered != other.buffered
-                    || networked != other.networked || index != other.index || fluidSlots != other.fluidSlots || items.size() != other.items.size()
-                    || fluids.size() != other.fluids.size()) {
+                    || networked != other.networked || index != other.index || fluidSlots != other.fluidSlots) {
                 return false;
             }
-            for (int i = 0; i < items.size(); i++) {
-                if (!ItemStack.areItemStacksEqual(items.get(i), other.items.get(i))) {
-                    return false;
-                }
-            }
-            for (int i = 0; i < fluids.size(); i++) {
-                FluidStack fluid = fluids.get(i);
-                FluidStack comparison = other.fluids.get(i);
-                if (fluid.amount != comparison.amount || !fluid.isFluidEqual(comparison)) {
-                    return false;
-                }
-            }
-            return true;
+            return sameStacks(items, fluids, other.items, other.fluids);
         }
+    }
+
+    private static boolean sameStacks(List<ItemStack> items, List<FluidStack> fluids,
+            List<ItemStack> otherItems, List<FluidStack> otherFluids) {
+        if (items.size() != otherItems.size() || fluids.size() != otherFluids.size()) return false;
+        for (int i = 0; i < items.size(); i++) {
+            if (!ItemStack.areItemStacksEqual(items.get(i), otherItems.get(i))) return false;
+        }
+        for (int i = 0; i < fluids.size(); i++) {
+            FluidStack fluid = fluids.get(i);
+            FluidStack comparison = otherFluids.get(i);
+            if (fluid.amount != comparison.amount || !fluid.isFluidEqual(comparison)) return false;
+        }
+        return true;
     }
 }

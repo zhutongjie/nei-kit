@@ -160,3 +160,6 @@ neikit.config.hud.nextInput=Show first missing ingredient
 neikit.config.hud.nextInput.tooltip=Show one missing ingredient and its quantity for the next complete craft.
 neikit.preparation.pending=Waiting for the previous transfer
 neikit.preparation.transfer.single=Take complete rounds for the selected recipe.
+neikit.machine.processing=Processing %s%%
+neikit.config.machines.processingMarkers=Machines in progress
+neikit.config.machines.processingMarkers.tooltip=Prioritize machines making the tracked product and show progress and controller coordinates.

@@ -97,7 +97,15 @@ final class MachineOverlay {
         double rangeSquared = Settings.machineRadius * Settings.machineRadius;
         ChunkPosition aimedBlock = inputs.isEmpty() ? null : aimedBlock(mc, partialTicks);
 
+        boolean running = false;
         for (MachineTracker.Marker marker : markers) {
+            if (marker.progress >= 0 && marker.shape.inRange(playerX, playerY, playerZ, rangeSquared)) {
+                running = true;
+                break;
+            }
+        }
+        for (MachineTracker.Marker marker : markers) {
+            if (running && marker.progress < 0) continue;
             if (!marker.shape.inRange(playerX, playerY, playerZ, rangeSquared)) {
                 continue;
             }
@@ -120,7 +128,7 @@ final class MachineOverlay {
                 visibleMachines.put(marker, projected);
             }
         }
-        if (aimedBlock != null) {
+        if (!running && aimedBlock != null) {
             projectInputs(inputs, playerX, playerY, playerZ, cameraX, cameraY, cameraZ, rangeSquared);
         }
         if (Settings.machineOutline && !inRange.isEmpty()) {
@@ -290,6 +298,7 @@ final class MachineOverlay {
     }
 
     private static int statusColor(MachineTracker.Marker marker, int row, boolean workbenchReady) {
+        if (marker.progress >= 0) return 0x39FFE4;
         Plan.Step step = marker.steps.get(row);
         Plan.Status status = marker.statuses.get(row);
         return status == step.status ? HudOverlay.color(step, workbenchReady) : HudOverlay.color(status);
@@ -331,6 +340,14 @@ final class MachineOverlay {
             PanelContent label = content.computeIfAbsent(projected.marker.steps, steps -> layoutContent(font, steps));
             if (label != null) {
                 projected.label = label;
+                projected.panelWidth = label.width;
+                projected.panelHeight = label.height;
+                if (projected.marker.progress >= 0) {
+                    int width = Math.max(font.getStringWidth(projected.marker.progressLabel),
+                            font.getStringWidth(projected.marker.location));
+                    projected.panelWidth = Math.max(label.width, width + 2 * PAD);
+                    projected.panelHeight += 2 * (font.FONT_HEIGHT + 2) + 3;
+                }
                 projected.scale = scale;
                 projected.anchorX = projected.x * screenWidth;
                 projected.anchorY = projected.y * screenHeight;
@@ -666,9 +683,21 @@ final class MachineOverlay {
         GL11.glTranslatef(panel.left, panel.top, 0);
         GL11.glScalef(panel.scale, panel.scale, 1);
         try {
-            Gui.drawRect(0, 0, label.width, label.height, BACKGROUND);
+            Gui.drawRect(0, 0, panel.panelWidth, panel.panelHeight, BACKGROUND);
             int lineY = PAD;
-            int center = label.width / 2;
+            int center = panel.panelWidth / 2;
+            if (panel.marker.progress >= 0) {
+                String progress = panel.marker.progressLabel;
+                font.drawStringWithShadow(progress, center - font.getStringWidth(progress) / 2, lineY, 0x39FFE4);
+                lineY += font.FONT_HEIGHT + 2;
+                int width = panel.panelWidth - 2 * PAD;
+                Gui.drawRect(PAD, lineY, PAD + width, lineY + 2, 0xFF27535B);
+                Gui.drawRect(PAD, lineY, PAD + width * panel.marker.progress / 100, lineY + 2, 0xFF39FFE4);
+                lineY += 3;
+                String location = panel.marker.location;
+                font.drawStringWithShadow(location, center - font.getStringWidth(location) / 2, lineY, TEXT);
+                lineY += font.FONT_HEIGHT + 2;
+            }
             int recipeHeight = recipeHeight(font);
             int rowContentHeight = recipeHeight - 3;
             for (CategoryRows category : label.categories) {
@@ -755,16 +784,17 @@ final class MachineOverlay {
     private static final class Projected {
         MachineTracker.Marker marker;
         PanelContent label;
+        int panelWidth, panelHeight;
         float x, y, depth;
         float anchorX, anchorY;
         float left, top, scale;
 
         float width() {
-            return label.width * scale;
+            return panelWidth * scale;
         }
 
         float height() {
-            return label.height * scale;
+            return panelHeight * scale;
         }
     }
 

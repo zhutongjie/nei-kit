@@ -11,6 +11,7 @@ import java.util.Set;
 
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.I18n;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -20,7 +21,10 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.world.ChunkPosition;
 import net.minecraft.world.chunk.Chunk;
 
+import net.minecraftforge.fluids.FluidStack;
+
 import codechicken.nei.NEIClientConfig;
+import codechicken.nei.recipe.StackInfo;
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.registry.GameRegistry;
 
@@ -41,6 +45,7 @@ final class MachineTracker {
     private Set<String> fluidHandlers = Collections.emptySet();
     MachineFluids fluids = MachineFluids.EMPTY;
     boolean awaitingFluids;
+    private Plan.Step tracked;
     private List<Marker> markers = Collections.emptyList();
     private List<InputMarker> inputMarkers = Collections.emptyList();
     private List<Marker> candidates = Collections.emptyList();
@@ -99,6 +104,7 @@ final class MachineTracker {
         if (!active || current.state != Plan.State.ACTIVE && handlers.isEmpty()) {
             if (world != null) {
                 world = null;
+                tracked = null;
                 plan = null;
                 fluidHandlers = Collections.emptySet();
                 byCategory.clear();
@@ -119,11 +125,12 @@ final class MachineTracker {
         fluidHandlers = handlers;
         Set<String> hidden = Settings.hiddenCategories;
         boolean indexChanged = hiddenCategories != hidden || catalogChanged || handlersChanged;
-        boolean stepsChanged = plan != current || indexChanged;
+        boolean stepsChanged = plan != current || indexChanged || world != mc.theWorld;
         if (stepsChanged) {
             Set<String> previousCategories = new HashSet<>(byCategory.keySet());
             byCategory.clear();
-            Plan.Step focus = current.focusedStep();
+            tracked = trackingStep(current, world == mc.theWorld ? tracked : null);
+            Plan.Step focus = tracked;
             if (focus != null && !hidden.contains(focus.handlerId) && catalog.get(focus.handlerId) != null) {
                 byCategory.put(focus.handlerId, Collections.singletonList(focus));
             }
@@ -240,6 +247,36 @@ final class MachineTracker {
         return found;
     }
 
+    // After the last ingredient leaves the backpack only a confirmed running job may
+    // keep the marker alive. Never carry it across a different target or world.
+    static Plan.Step trackingStep(Plan current, Plan.Step last) {
+        if (current.focusedStep() != null) return current.focusedStep();
+        if (!Settings.processingMarkers || last == null || last.recipeId == null) return null;
+        for (Plan.Step step : current.displaySteps) {
+            if (last.recipeId.equals(step.recipeId) && !last.items.isEmpty() && !step.items.isEmpty()
+                    && StackInfo.equalItemAndNBT(last.items.get(0).icon, step.items.get(0).icon, true)) return step;
+        }
+        return null;
+    }
+
+    static int processing(MachineSnapshot snapshot, Plan.Step step) {
+        if (!Settings.processingMarkers || snapshot == null || !snapshot.formed || snapshot.process == null
+                || step.items.isEmpty()) return -1;
+        Plan.Product product = step.items.get(0);
+        MachineSnapshot.Process process = snapshot.process;
+        if (product.fluid) {
+            FluidStack target = StackInfo.getFluid(product.icon);
+            if (target != null) for (FluidStack output : process.fluids) {
+                if (output.isFluidEqual(target)) return process.percent;
+            }
+        } else {
+            for (ItemStack output : process.items) {
+                if (StackInfo.equalItemAndNBT(product.icon, output, true)) return process.percent;
+            }
+        }
+        return -1;
+    }
+
     private void resolveMarkers() {
         List<Marker> result = new ArrayList<>(candidates.size());
         Map<ChunkPosition, InputMarker> ports = new LinkedHashMap<>();
@@ -252,7 +289,7 @@ final class MachineTracker {
                 previous = resolve(candidate, snapshot, previous);
                 resolved.put(candidate.pos, previous);
             }
-            if (!previous.steps.isEmpty()) {
+            if (!previous.steps.isEmpty() && (plan.focusedStep() != null || previous.progress >= 0)) {
                 result.add(previous);
                 Marker owner = previous;
                 owner.inputs.forEach((pos, kinds) -> ports.computeIfAbsent(pos, InputMarker::new).add(owner, kinds));
@@ -264,11 +301,17 @@ final class MachineTracker {
         inputMarkers = new ArrayList<>(ports.values());
     }
 
-    private Marker resolve(Marker source, MachineSnapshot snapshot, Marker previous) {
+    static Marker resolve(Marker source, MachineSnapshot snapshot, Marker previous) {
         List<Plan.Step> steps = new ArrayList<>();
         List<Plan.Status> statuses = new ArrayList<>();
         Map<ChunkPosition, Integer> inputs = new LinkedHashMap<>();
+        int progress = source.allSteps.isEmpty() ? -1 : processing(snapshot, source.allSteps.get(0));
         for (Plan.Step step : source.allSteps) {
+            if (progress >= 0 && step == source.allSteps.get(0)) {
+                steps.add(step);
+                statuses.add(step.status);
+                continue;
+            }
             MachineReadiness.Result local = MachineReadiness.evaluate(step, snapshot);
             steps.add(step);
             statuses.add(local.status);
@@ -282,7 +325,7 @@ final class MachineTracker {
         MachineShape shape = previous != null && previous.shape.members.equals(members)
                 ? previous.shape : new MachineShape(source.pos, members);
         List<Plan.Step> visible = previous != null && previous.steps.equals(steps) ? previous.steps : steps;
-        return new Marker(source.pos, source.tile, source.allSteps, visible, statuses, snapshot, shape, inputs);
+        return new Marker(source.pos, source.tile, source.allSteps, visible, statuses, snapshot, shape, inputs, progress);
     }
 
     private void indexBlocks() {
@@ -386,21 +429,26 @@ final class MachineTracker {
         final MachineShape shape;
         final Map<ChunkPosition, Integer> inputs;
         final double x, y, z;
+        final int progress;
+        final String progressLabel, location;
 
         Marker(ChunkPosition pos, TileEntity tile, List<Plan.Step> steps) {
-            this(pos, tile, steps, steps, Collections.emptyList(), null, null, Collections.emptyMap());
+            this(pos, tile, steps, steps, Collections.emptyList(), null, null, Collections.emptyMap(), -1);
         }
 
         Marker(ChunkPosition pos, TileEntity tile, List<Plan.Step> allSteps, List<Plan.Step> steps, List<Plan.Status> statuses,
-                MachineSnapshot snapshot, MachineShape shape, Map<ChunkPosition, Integer> inputs) {
+                MachineSnapshot snapshot, MachineShape shape, Map<ChunkPosition, Integer> inputs, int progress) {
             this.pos = pos;
             this.tile = tile;
             this.allSteps = allSteps;
             this.steps = steps;
             this.statuses = statuses;
             this.snapshot = snapshot;
+            this.progress = progress;
             this.shape = shape;
             this.inputs = inputs;
+            progressLabel = progress < 0 ? "" : I18n.format("neikit.machine.processing", progress);
+            location = progress < 0 ? "" : pos.chunkPosX + "  " + pos.chunkPosY + "  " + pos.chunkPosZ;
             x = shape == null ? pos.chunkPosX + 0.5 : shape.x;
             y = shape == null ? pos.chunkPosY + 0.5 : shape.y;
             z = shape == null ? pos.chunkPosZ + 0.5 : shape.z;

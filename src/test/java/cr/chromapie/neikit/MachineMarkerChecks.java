@@ -132,6 +132,7 @@ public final class MachineMarkerChecks {
         checkSteamManufacturer();
         checkInventoryOrder();
         checkFluidPull();
+        checkProcessing();
         checkChainSnapshots();
         checkBackgroundRefresh();
         checkStagedReadiness();
@@ -1305,7 +1306,7 @@ public final class MachineMarkerChecks {
                 Arrays.asList(directDualPort(RIGHT, Collections.emptyList(), Collections.emptyList()), port(spareHatch, -1, false)));
         MachineTracker.Marker marker = new MachineTracker.Marker(LEFT, null, Collections.emptyList(), Collections.emptyList(),
                 Collections.emptyList(), snapshot, new MachineShape(LEFT, snapshot.structure),
-                Collections.singletonMap(RIGHT, MachineSnapshot.ITEM));
+                Collections.singletonMap(RIGHT, MachineSnapshot.ITEM), -1);
         check(marker.ownsInputBlock(LEFT) && marker.ownsInputBlock(casing) && marker.ownsInputBlock(RIGHT),
                 "Aiming at any physical structure member can reveal its inputs");
         check(!marker.ownsInputBlock(gap) && marker.ownsInputBlock(spareHatch),
@@ -1321,7 +1322,7 @@ public final class MachineMarkerChecks {
                 Collections.emptyList(), Collections.emptyList()), port(RIGHT, -1, false));
         MachineTracker.Marker assembly = new MachineTracker.Marker(LEFT, null, Collections.emptyList(), Collections.emptyList(),
                 Collections.emptyList(), split, new MachineShape(LEFT, Collections.emptyList()),
-                Collections.singletonMap(RIGHT, MachineSnapshot.FLUID));
+                Collections.singletonMap(RIGHT, MachineSnapshot.FLUID), -1);
         MachineTracker.InputMarker splitInput = new MachineTracker.InputMarker(RIGHT);
         splitInput.add(assembly, MachineSnapshot.FLUID);
         check(assembly.ownsInputBlock(RIGHT) && "combined_fluid".equals(splitInput.labelKey(MachineSnapshot.FLUID)),
@@ -1449,6 +1450,79 @@ public final class MachineMarkerChecks {
     private static MachineSnapshot.Port orderedPort(ChunkPosition pos, int kind, int index, List<ItemStack> items,
             List<FluidStack> fluids) {
         return new MachineSnapshot.Port(pos, kind, -1, false, false, index, 1, items, fluids);
+    }
+
+    private static void checkProcessing() {
+        check(MachineSnapshot.Process.progress(false, 7, 10) < 0
+                && MachineSnapshot.Process.progress(true, -5, 10) < 0
+                && MachineSnapshot.Process.progress(true, 0, 0) < 0
+                && MachineSnapshot.Process.progress(true, 10, 10) < 0,
+                "Idle, stalled, and completed jobs cannot keep a running marker");
+        check(MachineSnapshot.Process.progress(true, 0, 10) == 0
+                && MachineSnapshot.Process.progress(true, Integer.MAX_VALUE - 1, Integer.MAX_VALUE) == 99,
+                "A starting or very long process stays within 0 to 99 percent");
+        ItemStack output = new ItemStack(Items.dye, 384, 2);
+        output.setStackDisplayName("batch A");
+        MachineSnapshot.Process job = new MachineSnapshot.Process(42, Collections.singletonList(output),
+                Collections.singletonList(stock(FluidRegistry.WATER, 250)));
+        MachineSnapshot active = new MachineSnapshot(true, false, false, 37, Collections.singletonList(LEFT),
+                Collections.emptyList(), job);
+        MachineSnapshot idle = new MachineSnapshot(true, false, false, 37, Collections.singletonList(LEFT),
+                Collections.emptyList());
+        MachineSnapshot updated = new MachineSnapshot(true, false, false, 37, Collections.singletonList(LEFT),
+                Collections.emptyList(), new MachineSnapshot.Process(43, job.items, job.fluids));
+        check(!idle.sameContents(active) && !active.sameContents(idle) && !active.sameContents(updated),
+                "Process changes invalidate an otherwise identical machine snapshot");
+        MachineProbeNetwork.Reply reply = new MachineProbeNetwork.Reply(3, 15, LEFT, active);
+        ByteBuf bytes = io.netty.buffer.Unpooled.buffer();
+        try {
+            reply.toBytes(bytes);
+            MachineProbeNetwork.Reply decoded = new MachineProbeNetwork.Reply();
+            decoded.fromBytes(bytes);
+            check(!bytes.isReadable() && decoded.snapshot.sameContents(active)
+                    && decoded.snapshot.withStructure(active.structure).process.percent == 42
+                    && decoded.snapshot.withOpenItems(LEFT, Collections.emptyList()).process.percent == 42,
+                    "Large parallel outputs and progress survive the network and structure cache");
+        } finally {
+            bytes.release();
+        }
+        ItemStack target = output.copy();
+        target.stackSize = 1;
+        Plan.Step step = new Plan.Step(new Plan.Product(target, 1, false));
+        step.recipeId = RecipeId.of(target, "gt.recipe.wiremill", Collections.singletonList(new ItemStack(Items.iron_ingot)));
+        check(MachineTracker.processing(active, step) == 42 && MachineTracker.processing(idle, step) < 0
+                && MachineTracker.processing(null, step) < 0, "Match the pending product independent of parallel count");
+        ItemStack wrong = target.copy();
+        wrong.setStackDisplayName("batch B");
+        check(MachineTracker.processing(active, new Plan.Step(new Plan.Product(wrong, 1, false))) < 0,
+                "A different item tag cannot claim the task");
+        Plan.Step water = new Plan.Step(new Plan.Product(ItemFluidDisplay.createStack(FluidRegistry.WATER, 1000), 1, false));
+        Plan.Step lava = new Plan.Step(new Plan.Product(ItemFluidDisplay.createStack(FluidRegistry.LAVA, 250), 1, false));
+        check(MachineTracker.processing(active, water) == 42 && MachineTracker.processing(active, lava) < 0,
+                "Fluid identity, not tank quantity, selects a running machine");
+        List<Plan.Step> steps = Collections.singletonList(step);
+        translationsForTests().put("neikit.machine.processing", "Processing %s%%");
+        MachineTracker.Marker candidate = new MachineTracker.Marker(LEFT, null, steps);
+        MachineTracker.Marker marker = MachineTracker.resolve(candidate, active, null);
+        check(marker.progress == 42 && marker.progressLabel.equals("Processing 42%")
+                && marker.location.equals("4  64  -7") && marker.inputs.isEmpty(),
+                "A running world marker shows progress and controller coordinates, not input arrows");
+        MachineTracker.Marker next = MachineTracker.resolve(candidate, updated, marker);
+        check(next.progress == 43 && next.shape == marker.shape && next.steps == marker.steps,
+                "Advancing a job reuses the existing machine shape and recipe layout");
+        MachineTracker.Marker done = MachineTracker.resolve(candidate, idle, next);
+        check(done.progress < 0 && done.location.isEmpty() && done.progressLabel.isEmpty(),
+                "Completion clears the processing label at the same position");
+        Plan emptyBag = new Plan(steps, Collections.emptyList(), false, steps, null, Collections.emptyList());
+        Plan selected = new Plan(steps, Collections.emptyList(), false, steps, step.recipeId, steps);
+        check(MachineTracker.trackingStep(emptyBag, step) == step && MachineTracker.trackingStep(emptyBag, null) == null
+                && MachineTracker.trackingStep(Plan.COMPLETE, step) == null
+                && MachineTracker.trackingStep(selected, water) == step,
+                "Retain only the previous tracked recipe until the player selects another or finishes");
+        Settings.processingMarkers = false;
+        check(MachineTracker.processing(active, step) < 0 && MachineTracker.trackingStep(emptyBag, step) == null,
+                "Turning off processing markers restores regular machine selection");
+        Settings.processingMarkers = true;
     }
 
     private static void checkPacket() {

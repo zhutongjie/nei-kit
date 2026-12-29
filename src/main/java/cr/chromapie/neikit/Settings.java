@@ -69,6 +69,7 @@ final class Settings {
     static boolean lanEnabled;
     static int lanPort;
     static boolean machineMarkers;
+    static boolean processingMarkers = true;
     static boolean inputHints;
     static int machineRadius;
     static float machineScale;
@@ -106,7 +107,7 @@ final class Settings {
         file.getCategory(LAN).setLanguageKey(KEY + LAN).setPropertyOrder(Arrays.asList("enabled", "port"));
         if (file.hasKey(MACHINES, "manualAssign")) file.getCategory(MACHINES).remove("manualAssign");
         file.getCategory(MACHINES).setLanguageKey(KEY + MACHINES)
-                .setPropertyOrder(Arrays.asList("enabled", "radius", "scale", "outline", HIDDEN_CATEGORIES,
+                .setPropertyOrder(Arrays.asList("enabled", "processingMarkers", "radius", "scale", "outline", HIDDEN_CATEGORIES,
                         "inputHints", "inventoryHints", "animatedFrame", "tintPercent", "circuitHints"));
         file.getCategory(RECIPE_TABS).setLanguageKey(KEY + RECIPE_TABS)
                 .setPropertyOrder(Arrays.asList(TAB_ORDER, TAB_TAIL, TAB_HIDDEN));
@@ -151,6 +152,7 @@ final class Settings {
         lanEnabled = file.getBoolean("enabled", LAN, false, "Share the crafting plan on the local IPv4 network.",
                 KEY + "lan.enabled");
         lanPort = file.getInt("port", LAN, 8765, 1, 65535, "HTTP listening port.", KEY + "lan.port");
+        processingMarkers = option(MACHINES, "processingMarkers", "Locate machines making the tracked product.");
         machineMarkers = file.getBoolean("enabled", MACHINES, true, "Show crafting machine markers in the world.",
                 KEY + "machines.enabled");
         inputHints = file.getBoolean("inputHints", MACHINES, true,

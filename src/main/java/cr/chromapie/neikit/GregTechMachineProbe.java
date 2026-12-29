@@ -134,7 +134,10 @@ final class GregTechMachineProbe {
         addFluid(fluids, machine.getFillableStack());
         MachineSnapshot.Port port = new MachineSnapshot.Port(pos, MachineSnapshot.BOTH,
                 -1, false, items, fluids);
-        return new MachineSnapshot(true, false, Collections.emptyList(), Collections.singletonList(port));
+        int progress = MachineSnapshot.Process.progress(open == null && base.isActive(),
+                machine.mProgresstime, machine.mMaxProgresstime);
+        return new MachineSnapshot(true, false, false, 0, Collections.emptyList(), Collections.singletonList(port),
+                process(progress, machine.mOutputItems, null, machine.mOutputFluid));
     }
 
     private static MachineSnapshot readMulti(MTEMultiBlockBase machine, EntityPlayerMP player, ChunkPosition origin,
@@ -283,7 +286,20 @@ final class GregTechMachineProbe {
                         Collections.emptyList()));
             }
         }
-        return new MachineSnapshot(machine.mMachine, machine.isInputSeparationEnabled(), ordered, shape.version, shape.members, ports);
+        int progress = MachineSnapshot.Process.progress(open == null && machine.mMachine
+                && machine.getBaseMetaTileEntity().isActive(), machine.mProgresstime, machine.mMaxProgresstime);
+        return new MachineSnapshot(machine.mMachine, machine.isInputSeparationEnabled(), ordered, shape.version,
+                shape.members, ports, process(progress, machine.mOutputItems, machine.mOutputFluids, null));
+    }
+
+    private static MachineSnapshot.Process process(int percent, ItemStack[] outputs, FluidStack[] tanks, FluidStack single) {
+        if (percent < 0) return null;
+        List<ItemStack> items = new ArrayList<>();
+        List<FluidStack> fluids = new ArrayList<>();
+        addItems(items, outputs);
+        addFluids(fluids, tanks);
+        addFluid(fluids, single);
+        return items.isEmpty() && fluids.isEmpty() ? null : new MachineSnapshot.Process(percent, items, fluids);
     }
 
     private static void physicalItems(List<ItemStack> items, MTEHatchInputBus bus, boolean ordered) {

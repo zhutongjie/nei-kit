@@ -160,3 +160,6 @@ neikit.config.hud.nextInput=提示一轮缺少的材料
 neikit.config.hud.nextInput.tooltip=当前配方不足一轮时，显示第一种缺料及其缺口。
 neikit.preparation.pending=正在等待上次取料完成
 neikit.preparation.transfer.single=按完整轮次取出当前配方的材料
+neikit.machine.processing=加工中 %s%%
+neikit.config.machines.processingMarkers=正在加工的机械
+neikit.config.machines.processingMarkers.tooltip=优先标记正在制作追踪产物的机械，显示进度及控制器坐标。
