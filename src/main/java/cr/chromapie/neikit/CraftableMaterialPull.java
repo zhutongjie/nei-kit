@@ -1,7 +1,6 @@
 package cr.chromapie.neikit;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -101,7 +100,7 @@ public final class CraftableMaterialPull {
 
     private void execute(MachineFluids fluids) {
         boolean taking = Preparation.enabled && PreparationClient.isPreparationScreen(gui);
-        ItemStackAmount held = ItemStackAmount.of(Arrays.asList(gui.mc.thePlayer.inventory.mainInventory));
+        ItemStackAmount held = Backpack.count(gui.mc.thePlayer.inventory.mainInventory);
         ItemStackAmount source = new ItemStackAmount();
         if (Preparation.enabled) PreparationClient.addStock(taking ? source : held);
         if (!taking) {

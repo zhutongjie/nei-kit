@@ -79,7 +79,7 @@ final class PreparationUi implements IGuiHolder<GuiData> {
         ModularPanel panel = ModularPanel.defaultPanel("preparation", 241, 231);
         PackedGrid storage = new PackedGrid(container).pos(7, 22).size(162, 108);
         int pageLabelX = PREVIOUS_PAGE_X + PAGE_BUTTON_WIDTH;
-        panel.child(label(KEY + "title", 7, 6))
+        panel.child(label(KEY + "heading", 7, 6))
                 .child(IKey.dynamic(storage::pageLabel).asWidget().textAlign(Alignment.Center).pos(pageLabelX, 5)
                         .size(NEXT_PAGE_X - pageLabelX, 13))
                 .child(pageButton("‹", PREVIOUS_PAGE_X, -1, storage))
@@ -133,13 +133,13 @@ final class PreparationUi implements IGuiHolder<GuiData> {
         private MachineFilter(PackedGrid storage) {
             super("machine_filter", String.class);
             this.storage = storage;
-            pos(58, 4).size(48, 15);
+            pos(42, 4).size(64, 15);
             directionDown();
             maxVerticalMenuSize(144);
             value(new StringValue.Dynamic(() -> storage.machine, storage::selectMachine));
             optionToWidget((id, selected) -> {
                 if (selected) {
-                    return IKey.dynamic(storage::filterCaption).asWidget().textAlign(Alignment.Center).size(48, 15);
+                    return IKey.dynamic(storage::filterCaption).asWidget().textAlign(Alignment.Center).size(64, 15);
                 }
                 String label = PackedGrid.machineLabel(id);
                 String caption = net.minecraft.client.Minecraft.getMinecraft().fontRenderer.trimStringToWidth(label, 124);
@@ -264,8 +264,8 @@ final class PreparationUi implements IGuiHolder<GuiData> {
             if (step != null) {
                 GuiDraw.drawRect(1, 1, 16, 2, step.background());
                 PreparationLayout.Cell previous = cell == 0 ? null : grid.material(cell - 1);
-                if (previous == null || !material.recipe.equals(previous.recipe)) {
-                    GuiDraw.drawRect(0, 1, 1, 16, 0xFFDFD6E8);
+                if (cell % PreparationLayout.COLUMNS == 0 || previous == null || !material.recipe.equals(previous.recipe)) {
+                    GuiDraw.drawRect(0, 1, 1, 16, step.background() | 0xFF000000);
                 }
                 PreparationIcons.drawBadge(step.result);
             }
@@ -315,7 +315,10 @@ final class PreparationUi implements IGuiHolder<GuiData> {
         private String filterCaption() {
             String label = machine == null ? net.minecraft.client.resources.I18n.format(KEY + "filter")
                     : machineLabel(machine);
-            return net.minecraft.client.Minecraft.getMinecraft().fontRenderer.trimStringToWidth(label, 34) + " ▼";
+            net.minecraft.client.gui.FontRenderer font = net.minecraft.client.Minecraft.getMinecraft().fontRenderer;
+            int space = 60 - font.getStringWidth(" ▼");
+            if (font.getStringWidth(label) > space) label = font.trimStringToWidth(label, space - font.getStringWidth("…")) + "…";
+            return label + " ▼";
         }
 
         @SideOnly(Side.CLIENT)
@@ -341,6 +344,17 @@ final class PreparationUi implements IGuiHolder<GuiData> {
                         .pos(i % PreparationLayout.COLUMNS * 18, i / PreparationLayout.COLUMNS * 18);
                 slots[i].setEnabled(false);
                 child(slots[i]);
+            }
+        }
+
+        @Override
+        @SideOnly(Side.CLIENT)
+        public void draw(ModularGuiContext context, WidgetThemeEntry<?> theme) {
+            super.draw(context, theme);
+            if (machine != null && visiblePage != null && visiblePage[0] == null) {
+                net.minecraft.client.gui.FontRenderer font = net.minecraft.client.Minecraft.getMinecraft().fontRenderer;
+                String label = font.trimStringToWidth(net.minecraft.client.resources.I18n.format(KEY + "filter_empty"), 158);
+                font.drawString(label, 81 - font.getStringWidth(label) / 2, 54 - font.FONT_HEIGHT / 2, 0xFF35475B);
             }
         }
 

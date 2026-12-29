@@ -448,7 +448,7 @@ final class MachineTracker {
             this.shape = shape;
             this.inputs = inputs;
             progressLabel = progress < 0 ? "" : I18n.format("neikit.machine.processing", progress);
-            location = progress < 0 ? "" : pos.chunkPosX + "  " + pos.chunkPosY + "  " + pos.chunkPosZ;
+            location = progress < 0 ? "" : "X " + pos.chunkPosX + "  Y " + pos.chunkPosY + "  Z " + pos.chunkPosZ;
             x = shape == null ? pos.chunkPosX + 0.5 : shape.x;
             y = shape == null ? pos.chunkPosY + 0.5 : shape.y;
             z = shape == null ? pos.chunkPosZ + 0.5 : shape.z;

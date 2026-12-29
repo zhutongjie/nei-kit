@@ -7,10 +7,10 @@
     --surface: #1a2331;
     --line: #2e3d51;
     --muted: #a7b9cf;
-    --gather: #ffa5ab;
-    --ready: #87eac0;
-    --staged: #c6a3ff;
-    --waiting: #f8d484;
+    --gather: #ff8d91;
+    --ready: #78f4ab;
+    --staged: #dda6ff;
+    --waiting: #ffca69;
     --workbench: #8fc5ff;
 }
 
@@ -97,6 +97,7 @@ h2 { font-size: 0.975rem; font-weight: 650; }
 
 .step[data-status="GATHER"] { --status: var(--gather); }
 .step[data-status="READY"] { --status: var(--ready); }
+.step[data-status="PARTIAL"] { --status: #54daff; }
 .step[data-status="STAGED"] { --status: var(--staged); }
 #plan[data-workbench-ready="true"] .step[data-status="READY"] { --status: var(--workbench); }
 .step .position, .quantity { font-variant-numeric: tabular-nums; }

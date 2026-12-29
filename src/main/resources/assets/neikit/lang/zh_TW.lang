@@ -10,6 +10,7 @@ neikit.web.SNAPSHOT_OFF=請在 NEI 合成樹工具列啟用物品欄快照。
 neikit.web.EMPTY=目前的書籤群組沒有合成配方。
 neikit.web.COMPLETE=合成計畫已完成。
 neikit.web.GATHER=待取料
+neikit.web.PARTIAL=部分可做
 neikit.web.READY=材料齊全
 neikit.web.STAGED=材料齊全，需從備料區取料
 neikit.web.WAITING=待備料
@@ -68,6 +69,8 @@ neikit.machine.input.shared=%s · %s 台機器共用
 
 neikit.bookmark.pull_craftable=[NEIK] 拿取可製作配方的材料
 
+neikit.preparation.heading=備料區
+neikit.preparation.filter_empty=該機械暫無備料
 neikit.preparation.title=備料區
 neikit.preparation.chests=箱子擴充
 neikit.preparation.chests.tooltip=每個箱子提供 27 格，最多 32 個。清空備料區後可取回箱子。

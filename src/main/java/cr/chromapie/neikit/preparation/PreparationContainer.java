@@ -15,6 +15,7 @@ import com.cleanroommc.modularui.utils.item.InvWrapper;
 import com.cleanroommc.modularui.widgets.slot.ModularSlot;
 
 import codechicken.nei.NEIServerUtils;
+import cr.chromapie.neikit.Backpack;
 
 final class PreparationContainer extends ModularContainer {
     final InventoryCrafting matrix = new InventoryCrafting(this, 3, 3);
@@ -221,7 +222,8 @@ final class PreparationContainer extends ModularContainer {
     }
 
     private final class Assembly {
-        final ItemStack[] player = getPlayer().inventory.mainInventory.clone();
+        final ItemStack[] player = java.util.Arrays.copyOf(getPlayer().inventory.mainInventory,
+                Backpack.size(getPlayer().inventory.mainInventory));
         final ItemStack[] staged = stock.slots();
         final ItemStack[] oldGrid = new ItemStack[9];
         final ItemStack[] grid = new ItemStack[9];

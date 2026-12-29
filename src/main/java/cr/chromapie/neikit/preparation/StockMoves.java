@@ -6,11 +6,9 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
 
 import codechicken.nei.NEIServerUtils;
+import cr.chromapie.neikit.Backpack;
 
 public final class StockMoves {
-    // Backhand appends the offhand after the hotbar and three inventory rows.
-    private static final int PLAYER_STORAGE_SLOTS = 36;
-
     private StockMoves() {}
 
     static boolean sameItem(ItemStack a, ItemStack b) {
@@ -39,7 +37,7 @@ public final class StockMoves {
     static int playerRoom(ItemStack[] slots, ItemStack stack, int inventoryLimit) {
         int count = 0;
         int limit = Math.min(inventoryLimit, limit(stack));
-        int end = Math.min(slots.length, PLAYER_STORAGE_SLOTS);
+        int end = Backpack.size(slots);
         for (int i = 0; i < end; i++) {
             ItemStack current = slots[i];
             if (current == null) {
@@ -59,7 +57,7 @@ public final class StockMoves {
     static boolean storeInPlayer(ItemStack[] slots, ItemStack stack, int inventoryLimit) {
         int remaining = stack.stackSize;
         int limit = Math.min(inventoryLimit, limit(stack));
-        int end = Math.min(slots.length, PLAYER_STORAGE_SLOTS);
+        int end = Backpack.size(slots);
         for (int i = 0; i < end && remaining > 0; i++) {
             ItemStack current = slots[i];
             if (sameItem(stack, current) && current.stackSize < limit) {

@@ -41,8 +41,8 @@ final class MachineOverlay {
     private static final int PAD = 4;
     private static final int ICON = OverlayItems.SIZE;
     private static final int GAP = 3;
-    private static final int BACKGROUND = 0xDC141C29;
-    private static final int TEXT = 0xE6EEF8;
+    private static final int BACKGROUND = HudOverlay.PANEL;
+    private static final int TEXT = HudOverlay.TEXT;
     private static final Comparator<Projected> NEAREST_FIRST = Comparator.comparingDouble(marker -> marker.depth);
 
     private final FloatBuffer matrixBuffer = GLAllocation.createDirectFloatBuffer(16);
@@ -404,7 +404,7 @@ final class MachineOverlay {
                 shown++;
             }
             if (visible > 0) {
-                String title = HudOverlay.fit(font, steps.get(indices.get(0)).handler, maxWidth);
+                String title = HudOverlay.fit(font, steps.get(indices.get(0)).machineLabel(), maxWidth);
                 int titleWidth = font.getStringWidth(title);
                 categories.add(new CategoryRows(indices.subList(0, visible), title, titleWidth));
                 width = Math.max(width, titleWidth);
@@ -684,6 +684,8 @@ final class MachineOverlay {
         GL11.glScalef(panel.scale, panel.scale, 1);
         try {
             Gui.drawRect(0, 0, panel.panelWidth, panel.panelHeight, BACKGROUND);
+            int accent = panel.marker.progress >= 0 ? 0x39FFE4 : HudOverlay.ACCENT;
+            Gui.drawRect(0, 0, panel.panelWidth, 1, 0xFF000000 | accent);
             int lineY = PAD;
             int center = panel.panelWidth / 2;
             if (panel.marker.progress >= 0) {
@@ -706,14 +708,16 @@ final class MachineOverlay {
                     Row row = rows.get(step);
                     int left = center - row.width / 2;
                     int iconY = lineY + (rowContentHeight - ICON) / 2;
-                    int countX = left + row.iconArea;
+                    int nameX = left + ICON + OverlayItems.GAP;
+                    int countX = nameX + row.nameWidth;
                     int textY = lineY + (rowContentHeight - font.FONT_HEIGHT) / 2;
-                    OverlayItems.draw(countX - ICON, iconY, row.icon, false, row.quantity);
+                    OverlayItems.draw(left, iconY, row.icon, false, "");
+                    font.drawStringWithShadow(row.name, nameX, textY, TEXT);
                     font.drawStringWithShadow(row.count, countX, textY, statusColor(panel.marker, index, workbenchReady));
                     OverlayItems.drawInputs(step, row.inputCount, countX + row.countWidth + OverlayItems.GAP, iconY);
                     lineY += recipeHeight;
                 }
-                font.drawStringWithShadow(category.title, center - category.width / 2, lineY, TEXT);
+                font.drawStringWithShadow(category.title, center - category.width / 2, lineY, HudOverlay.MUTED);
                 lineY += font.FONT_HEIGHT + 2;
             }
             if (!label.more.isEmpty()) {
@@ -734,9 +738,9 @@ final class MachineOverlay {
 
     private static final class Row {
         final ItemStack icon;
-        final String quantity;
+        final String name;
         final String count;
-        final int iconArea;
+        final int nameWidth;
         final int countWidth;
         final int inputCount;
         final int width;
@@ -744,12 +748,13 @@ final class MachineOverlay {
         Row(FontRenderer font, Plan.Step step, int maxWidth) {
             Plan.Product product = step.items.get(0);
             icon = product.icon;
-            quantity = (product.approximate ? "≈" : "") + number(product.amount) + (product.fluid ? " L" : "");
-            count = " - " + number(step.crafts);
-            iconArea = Math.max(ICON + 1, font.getStringWidth(quantity) + 1);
+            count = " ×" + (step.partial() ? number(step.carriedCrafts) + "/" : "") + number(step.crafts);
             countWidth = font.getStringWidth(count);
-            int recipeWidth = iconArea + countWidth;
-            inputCount = Math.min(step.inputIcons().size(), Math.max(0, (maxWidth - recipeWidth) / OverlayItems.PITCH));
+            int available = maxWidth - ICON - OverlayItems.GAP - countWidth;
+            inputCount = Math.min(step.inputIcons().size(), Math.max(0, (available - 40) / OverlayItems.PITCH));
+            name = HudOverlay.fit(font, product.name, available - inputCount * OverlayItems.PITCH);
+            nameWidth = font.getStringWidth(name);
+            int recipeWidth = ICON + OverlayItems.GAP + nameWidth + countWidth;
             width = recipeWidth + inputCount * OverlayItems.PITCH;
         }
     }

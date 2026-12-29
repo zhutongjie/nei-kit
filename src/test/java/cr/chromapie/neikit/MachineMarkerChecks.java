@@ -19,13 +19,9 @@ import java.util.function.Function;
 
 import net.minecraft.client.resources.LanguageManager;
 import net.minecraft.client.resources.Locale;
-import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
-import net.minecraft.inventory.Container;
-import net.minecraft.inventory.InventoryBasic;
-import net.minecraft.inventory.Slot;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.launchwrapper.IClassTransformer;
@@ -130,6 +126,7 @@ public final class MachineMarkerChecks {
         checkKilnSorting();
         checkMachineBatches();
         checkSteamManufacturer();
+        checkPreviewFrames();
         checkInventoryOrder();
         checkFluidPull();
         checkProcessing();
@@ -193,32 +190,25 @@ public final class MachineMarkerChecks {
         Map<Integer, BookmarkItem> tree = new HashMap<>();
         tree.put(10, input);
         tree.put(11, output);
-        InventoryBasic inventory = new InventoryBasic("neikit.test", false, 1);
-        Container container = new Container() {
-            {
-                addSlotToContainer(new Slot(inventory, 0, 0, 0));
-            }
-
-            @Override
-            public boolean canInteractWith(EntityPlayer player) {
-                return true;
-            }
-        };
+        ItemStack[] inventory = new ItemStack[37];
+        inventory[36] = new ItemStack(Items.iron_ingot, 2);
         CraftingPlanTracker tracker = new CraftingPlanTracker();
         tracker.updateTree(tree, Collections.emptySet());
-        tracker.updateInventory(container);
+        tracker.updateInventory(inventory);
         check(tracker.refresh("en_US", true).state == Plan.State.ACTIVE, "A new tree with missing targets starts active");
 
+        inventory[36] = null;
+        check(!tracker.updateInventory(inventory), "Offhand contents cannot complete an order or change its focus");
         ItemStack acquired = result.copy();
-        inventory.setInventorySlotContents(0, acquired);
-        check(tracker.updateInventory(container) && tracker.refresh("en_US", false) == null && !tracker.isComplete(),
+        inventory[0] = acquired;
+        check(tracker.updateInventory(inventory) && tracker.refresh("en_US", false) == null && !tracker.isComplete(),
                 "Partial output does not clear the overlays or bypass the regular plan refresh");
         acquired.stackSize = 2;
-        check(tracker.updateInventory(container) && tracker.refresh("en_US", false) == Plan.COMPLETE,
+        check(tracker.updateInventory(inventory) && tracker.refresh("en_US", false) == Plan.COMPLETE,
                 "An in-place stack increase completes the full order before the scheduled refresh");
 
-        inventory.setInventorySlotContents(0, null);
-        check(!tracker.updateInventory(container), "A completed session no longer reads or recalculates inventory");
+        inventory[0] = null;
+        check(!tracker.updateInventory(inventory), "A completed session no longer reads or recalculates inventory");
         tracker.discardInventory();
         check(tracker.refresh("zh_CN", true) == Plan.COMPLETE,
                 "Removing the output, disabling the snapshot, and changing language preserve completion");
@@ -231,23 +221,23 @@ public final class MachineMarkerChecks {
 
         output.multiplier = 3;
         tracker.updateTree(tree, Collections.emptySet());
-        tracker.updateInventory(container);
+        tracker.updateInventory(inventory);
         check(tracker.refresh("en_US", true).state == Plan.State.ACTIVE,
                 "Editing the target quantity starts tracking from the current empty inventory");
         ItemStack remaining = result.copy();
         remaining.stackSize = 3;
-        inventory.setInventorySlotContents(0, remaining);
-        tracker.updateInventory(container);
+        inventory[0] = remaining;
+        tracker.updateInventory(inventory);
         check(tracker.refresh("en_US", false) == Plan.COMPLETE, "The edited quantity can complete again");
 
         input.itemStack.setStackDisplayName("Edited ingredient");
         tracker.updateTree(tree, Collections.emptySet());
         check(!tracker.isComplete(), "In-place changes to an ingredient's NBT reset completion");
 
-        inventory.setInventorySlotContents(0, null);
+        inventory[0] = null;
         CraftingPlanTracker reopened = new CraftingPlanTracker();
         reopened.updateTree(tree, Collections.emptySet());
-        reopened.updateInventory(container);
+        reopened.updateInventory(inventory);
         check(reopened.refresh("en_US", true).state == Plan.State.ACTIVE,
                 "Reopening the same tree starts a new session after the output was consumed");
     }
@@ -419,6 +409,46 @@ public final class MachineMarkerChecks {
                 && counts[0] == 8 && counts[1] == 8 && counts[2] == 8, "Machine sorting preserves the same three portions");
     }
 
+    private static void checkPreviewFrames() {
+        check(HudOverlay.wrapMachine(90, 34, 60, 1) && !HudOverlay.wrapMachine(180, 34, 60, 1)
+                && !HudOverlay.wrapMachine(40, 40, 0, 0), "A long machine label gets a dedicated line only when needed");
+        check("×2/25".equals(HudOverlay.rounds(2, 25)) && "×7".equals(HudOverlay.rounds(7, 7)),
+                "The tracker and the animation use the same partial and complete round labels");
+        check(RecipeAnimation.Frame.fit(0, 140, 170, 300) == null
+                && RecipeAnimation.Frame.fit(166, 150, 120, 16) == null
+                && RecipeAnimation.Frame.fit(166, 150, -1, 160) == null,
+                "No drawable or legible preview leaves the bookmark panel intact");
+        for (int width : new int[] {72, 100, 120, 176, 220, 320, 500}) {
+            for (int screen : new int[] {160, 240, 360, 480, 1080}) {
+                for (int font : new int[] {8, 9, 12, 14}) {
+                    int footer = font + 4;
+                    int header = font + 10;
+                    int first = 3 * font + 12;
+                    int available = HudOverlay.previewBudget(screen, header, first, footer, footer);
+                    int title = MachineRecipePanel.headerHeight(font);
+                    for (int height : new int[] {54, 83, 160, 320, 640}) {
+                        RecipeAnimation.Frame frame = RecipeAnimation.Frame.fit(166, height, width - 10, available);
+                        if (frame == null) {
+                            check(available * 3 < height || (width - 10) * 3 < 166, "Compact mode only for tiny previews");
+                            continue;
+                        }
+                        check(frame.width <= width - 10 && frame.height + header + first + 2 * footer + 5 <= screen
+                                && frame.scale <= 1, "Scaled recipe fits above both footer lines and below the focused row");
+                        int x = (width - frame.width) / 2;
+                        int y = title + 10;
+                        check(frame.contains(x, y, x, y) && !frame.contains(x, y, x, y - 1)
+                                && !frame.contains(x, y, x + frame.width, y)
+                                && !frame.contains(x, y, x, y + frame.height), "Title and margins never hit an ingredient");
+                        int rx = x + Math.round(27 * frame.scale);
+                        int ry = y + Math.round(27 * frame.scale);
+                        check(Math.abs(frame.local(rx, x) - 27) <= 2 && Math.abs(frame.local(ry, y) - 27) <= 2,
+                                "Scaled slot centers resolve to the same input on all supported font heights");
+                    }
+                }
+            }
+        }
+    }
+
     private static void checkSteamManufacturer() {
         String steam = "gtnl.recipe.steam_manufacturer";
         RecipeMachines machines = new RecipeMachines();
@@ -444,6 +474,13 @@ public final class MachineMarkerChecks {
         InputAllocation toppedUp = new InputAllocation(Collections.singletonList(stack), null);
         toppedUp.allocate(machine(bus).withOpenItems(LEFT, Collections.singletonList(new ItemStack(Items.iron_ingot, 3))),
                 LEFT, plan.focusedBatch);
+        check(toppedUp.steps().equals(plan.focusedBatch) && toppedUp.rounds(plan.focusedStep()) == 3
+                && loading.rounds(plan.focusedStep()) == 2, "The machine panel counts already loaded items");
+        InputAllocation onlyLoaded = new InputAllocation(Collections.emptyList(), null);
+        onlyLoaded.allocate(machine(bus).withOpenItems(LEFT, Collections.singletonList(new ItemStack(Items.iron_ingot, 8))),
+                LEFT, plan.focusedBatch, true);
+        check(onlyLoaded.hints.isEmpty() && onlyLoaded.rounds(plan.focusedStep()) == 2,
+                "Loaded materials keep the animation visible without asking for more items");
         check(toppedUp.hints.get(stack).get(0).amount == 9,
                 "Three items already in the steam bus allow three rounds with nine more");
     }
@@ -509,9 +546,30 @@ public final class MachineMarkerChecks {
         InputHints.scopeWindow(plan, matching);
         check(matching.get(LEFT).equals(plan.focusedBatch) && matching.get(LEFT).size() == 2,
                 "Machine hints retain both compatible products in the same order as the batch preview");
+        ItemStack incompatible = new ItemStack(Items.coal, 2);
+        InputAllocation local = new InputAllocation(Arrays.asList(splitInventory[9], splitInventory[10], incompatible), null);
+        local.allocate(machine(orderedPort(LEFT, MachineSnapshot.ITEM, 0, Collections.emptyList(), Collections.emptyList())),
+                LEFT, plan.displaySteps, true);
+        check(local.steps().equals(plan.focusedBatch) && !local.hints.containsKey(incompatible),
+                "An independently matched machine never mixes circuit zero with circuit-free grinding");
+        MachineRecipePanel.Rotation carousel = new MachineRecipePanel.Rotation();
+        check(carousel.select(plan.focusedBatch, 0, true) == 0 && carousel.select(plan.focusedBatch, 4000, false) == 1
+                && carousel.select(new ArrayList<>(plan.focusedBatch), 4100, false) == 1,
+                "Rebuilding an identical group keeps the current animation");
+        Plan.Step alternate = plan.steps.stream().filter(step -> step.recipeId != null && step.items.get(0).icon.getItem() == Items.paper)
+                .findFirst().get();
+        check(carousel.select(Arrays.asList(plan.focusedStep(), alternate), 4200, false) == 0,
+                "Replacing a sibling with a different product resets the animation even at the same batch size");
         MachineRecipePanel.Rotation rotation = new MachineRecipePanel.Rotation();
         check(rotation.select(plan.preview, 2, 0, true) == 0 && rotation.select(plan.preview, 2, 4000, false) == 1,
                 "The shared panel starts on the selected product then rotates to its sibling");
+        MachineRecipePanel.Rotation paused = new MachineRecipePanel.Rotation();
+        paused.select(plan.preview, 2, 0, false);
+        paused.pause(1000);
+        check(paused.progress(6000, 120) == 30 && paused.select(plan.preview, 2, 6000, false) == 0
+                && paused.progress(6000, 120) == 30 && paused.select(plan.preview, 2, 8999, false) == 0
+                && paused.select(plan.preview, 2, 9000, false) == 1,
+                "Hover freezes the page indicator and resumes the remaining time");
         rotation.pause(7900);
         check(rotation.select(plan.preview, 2, 8000, false) == 1 && rotation.select(plan.preview, 1, 8100, false) == 0,
                 "Hover pauses rotation and shrinking the group resets the selected index");
@@ -823,7 +881,8 @@ public final class MachineMarkerChecks {
                 "Unrelated machine keeps bookmarks");
         check(InputHints.matchesPreview(automatic, Collections.singletonList(automatic.steps)),
                 "A carried match also previews at the corresponding machine");
-        check(MachineRecipePanel.local(36, 20, 0.5F) == 32 && MachineRecipePanel.local(19, 20, 1F) == -1,
+        check(RecipeAnimation.Frame.fit(160, 80, 80, 60).local(36, 20) == 32
+                && RecipeAnimation.Frame.fit(160, 80, 160, 150).local(19, 20) == -1,
                 "Scaled hover coordinates account for panel origin and outside edges");
         check(solver.calculate(empty, empty, picked).preview == null, "Empty inventory clears the preview");
     }
@@ -849,7 +908,7 @@ public final class MachineMarkerChecks {
                 "Full bookmark pages are never resized or covered");
         check(MachineRecipePanel.freeRows(9, 22, 6, 10, 0, 18, 194).y == 24,
                 "An empty bookmark page retains the original header and footer");
-        check(MachineRecipePanel.local(52, 30 + MachineRecipePanel.HEADER, 0.5F) == 16,
+        check(RecipeAnimation.Frame.fit(160, 80, 80, 60).local(66, 30 + MachineRecipePanel.headerHeight(9)) == 16,
                 "Machine title offsets scaled recipe hover coordinates");
         InputHints.Backgrounds colors = new InputHints.Backgrounds();
         ItemStack stack = new ItemStack(net.minecraft.init.Blocks.planks, 8, 0);
@@ -1505,7 +1564,7 @@ public final class MachineMarkerChecks {
         MachineTracker.Marker candidate = new MachineTracker.Marker(LEFT, null, steps);
         MachineTracker.Marker marker = MachineTracker.resolve(candidate, active, null);
         check(marker.progress == 42 && marker.progressLabel.equals("Processing 42%")
-                && marker.location.equals("4  64  -7") && marker.inputs.isEmpty(),
+                && marker.location.equals("X 4  Y 64  Z -7") && marker.inputs.isEmpty(),
                 "A running world marker shows progress and controller coordinates, not input arrows");
         MachineTracker.Marker next = MachineTracker.resolve(candidate, updated, marker);
         check(next.progress == 43 && next.shape == marker.shape && next.steps == marker.steps,

@@ -4,9 +4,9 @@ import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.ChunkPosition;
@@ -24,7 +24,8 @@ import cr.chromapie.neikit.MachineSnapshot.Port;
 public final class InputAllocation {
     final Map<ItemStack, List<Hint>> hints = new IdentityHashMap<>();
     private final Map<Object, Long> used = new IdentityHashMap<>();
-    private final Set<Plan.Step> assigned = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<Plan.Step, Long> assigned = new LinkedHashMap<>();
+    private Plan.Step first;
     private final List<ItemStack> carried;
     private final ItemStack cursor;
     private final List<ItemStack> virtualMolds;
@@ -42,10 +43,15 @@ public final class InputAllocation {
     }
 
     void allocate(MachineSnapshot machine, ChunkPosition openPort, List<Plan.Step> steps) {
+        allocate(machine, openPort, steps, false);
+    }
+
+    void allocate(MachineSnapshot machine, ChunkPosition openPort, List<Plan.Step> steps, boolean oneBatch) {
         if (!machine.formed) return;
         List<List<Port>> groups = machine.ordered ? Collections.singletonList(machine.ports) : MachineReadiness.groups(machine);
         for (Plan.Step step : steps) {
-            if (step.machineDemands.isEmpty() || assigned.contains(step)) continue;
+            if (step.machineDemands.isEmpty() || assigned(step)) continue;
+            if (oneBatch && first != null && (!Settings.batchMachines || !first.compatible(step))) continue;
             Trial best = null;
             Demand single = machine.ordered ? null : singleMaterial(step);
             for (List<Port> group : groups) {
@@ -66,7 +72,8 @@ public final class InputAllocation {
             best.reserved.forEach((stack, amount) -> used.merge(stack, amount, Long::sum));
             // A shared hatch may report more than one controller for the same step.
             int color = step.recipeColor != 0 ? step.recipeColor : Color.HSBtoRGB((float) ((0.46 + assigned.size() * 0.61803398875) % 1), 0.78F, 1F);
-            assigned.add(step);
+            if (first == null) first = step;
+            assigned.put(step, best.rounds);
             best.toLoad.forEach((stack, amount) -> hints.computeIfAbsent(stack, key -> new ArrayList<>())
                     .add(new Hint(step, color, amount)));
         }
@@ -111,7 +118,15 @@ public final class InputAllocation {
     }
 
     boolean assigned(Plan.Step step) {
-        return assigned.contains(step);
+        return assigned.containsKey(step);
+    }
+
+    long rounds(Plan.Step step) {
+        return assigned.getOrDefault(step, 0L);
+    }
+
+    List<Plan.Step> steps() {
+        return new ArrayList<>(assigned.keySet());
     }
 
     public static final class Hint {

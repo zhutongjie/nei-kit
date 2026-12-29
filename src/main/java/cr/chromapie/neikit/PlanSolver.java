@@ -96,14 +96,14 @@ final class PlanSolver extends RecipeChainMath {
         for (Map.Entry<RecipeId, Plan.Step> entry : crafts.entrySet()) {
             Plan.Step step = entry.getValue();
             step.recipeId = entry.getKey();
+            step.ingredients = ingredientsByRecipe.getOrDefault(step.recipeId, Collections.emptyList());
             if (inventory.isEmpty()) continue;
             CraftableMaterialPull.PhysicalStock.Match match = carried.match(step.recipeId);
             step.matchScore = match.score();
             step.missingInput = match.firstMissing;
             step.missingAmount = match.missingAmount;
             if (match.complete) {
-                step.carriedCrafts = step.status == Plan.Status.READY ? step.crafts
-                        : carried.carriedRounds(step.recipeId, step.crafts);
+                step.carriedCrafts = carried.carriedRounds(step.recipeId, step.crafts);
             }
         }
 
@@ -123,7 +123,7 @@ final class PlanSolver extends RecipeChainMath {
         if (Settings.batchMachines && focus.carriedCrafts > 0 && MaterialChain.machineRecipe(focus.handlerId)) {
             carried.reserve(focus.recipeId, focus.carriedCrafts);
             for (Plan.Step step : display) {
-                if (step == focus || step.carriedCrafts == 0 || !compatible(focus, step)) continue;
+                if (step == focus || step.carriedCrafts == 0 || !focus.compatible(step)) continue;
                 // Two individually possible products must not spend the same carried stack.
                 long reserved = carried.reserve(step.recipeId, step.carriedCrafts);
                 if (reserved == 0) continue;
@@ -141,15 +141,10 @@ final class PlanSolver extends RecipeChainMath {
     private int rank(Plan.Step step, Plan.Step pinned) {
         if (step.carriedCrafts > 0) {
             if (step == pinned) return 0;
-            if (Settings.batchMachines && pinned != null && compatible(pinned, step)) return 1;
+            if (Settings.batchMachines && pinned != null && pinned.compatible(step)) return 1;
             return 2;
         }
         return step == pinned ? 3 : 4;
-    }
-
-    private boolean compatible(Plan.Step first, Plan.Step other) {
-        return MaterialChain.sameSetup(first.recipeId, ingredientsByRecipe.getOrDefault(first.recipeId, Collections.emptyList()),
-                other.recipeId, ingredientsByRecipe.getOrDefault(other.recipeId, Collections.emptyList()));
     }
 
     private void addStock(ItemStackAmount stock, int source) {

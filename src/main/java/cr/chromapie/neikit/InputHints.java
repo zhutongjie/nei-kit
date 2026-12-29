@@ -123,7 +123,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         } else if (window != null && gui == screen && window.container == gui.inventorySlots) {
             loads = window.loads();
             if (loads.isEmpty()) return false;
-            window.matching.values().stream().flatMap(List::stream).distinct().forEach(steps::add);
+            steps.addAll(window.selected);
         }
         if (steps.isEmpty()) return false;
         int[] counts = new int[27];
@@ -347,6 +347,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     }
 
     void closeScreen() {
+        MachineRecipePanel.reset();
         backgrounds.clear();
         window = null;
         screen = null;
@@ -360,15 +361,15 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 ? INSTANCE.inventoryPlan : null;
     }
 
-    static Plan matchingPlan(GuiContainer gui) {
+    static List<Plan.Step> machineBatch(GuiContainer gui) {
         Window current = INSTANCE.window;
-        if (gui != INSTANCE.screen || current == null || current.container != gui.inventorySlots) return null;
-        return matchesPreview(current.plan, current.matching.values()) ? current.plan : null;
+        return gui == INSTANCE.screen && current != null && current.container == gui.inventorySlots
+                && gui == Minecraft.getMinecraft().currentScreen ? current.selected : Collections.emptyList();
     }
 
-    static boolean machinePreviewReady(Plan plan) {
+    static long machineRounds(Plan.Step step) {
         Window current = INSTANCE.window;
-        return plan != null && (plan.canPreview() || current != null && current.plan == plan && current.focusReady);
+        return current == null || current.allocation == null ? 0 : current.allocation.rounds(step);
     }
 
     static boolean matchesPreview(Plan plan, Iterable<List<Plan.Step>> matches) {
@@ -439,7 +440,8 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         private boolean[] playerSlot = new boolean[0];
         private ItemStack cursor;
         private Plan plan;
-        private boolean focusReady;
+        private List<Plan.Step> selected = Collections.emptyList();
+        private InputAllocation allocation;
         private int revision;
 
         Window(Container container, TileEntity tile) {
@@ -467,7 +469,8 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             }
             if (!matching.isEmpty() && !readSlots(player) && !changed) return;
             highlighted = Collections.emptyMap();
-            focusReady = false;
+            selected = Collections.emptyList();
+            allocation = null;
             if (matching.isEmpty()) return;
             // Some containers expose the hotbar or the bottom row first. Reserve sorted slots first.
             Map<Integer, ItemStack> carried = new java.util.TreeMap<>();
@@ -476,12 +479,11 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 if (stacks[i] == null) continue;
                 if (playerSlot[i]) {
                     int index = slots[i].getSlotIndex();
-                    carried.put(index < 9 ? index + player.inventory.mainInventory.length : index, stacks[i]);
+                    carried.put(index < Backpack.HOTBAR ? index + Backpack.SIZE : index, stacks[i]);
                 } else loaded.add(stacks[i]);
             }
-            if (carried.isEmpty()) return;
             List<ItemStack> inventory = new ArrayList<>(carried.values());
-            InputAllocation allocation = new InputAllocation(inventory, cursor, virtualMolds);
+            allocation = new InputAllocation(inventory, cursor, virtualMolds);
             matching.forEach((pos, steps) -> {
                 MachineSnapshot snapshot = inputs.get(pos);
                 if (snapshot == null) {
@@ -490,10 +492,10 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 } else {
                     snapshot = snapshot.withOpenItems(opened, loaded);
                 }
-                allocation.allocate(snapshot, pos.equals(opened) ? null : opened, steps);
+                allocation.allocate(snapshot, pos.equals(opened) ? null : opened, steps, true);
             });
             highlighted = allocation.hints;
-            focusReady = allocation.assigned(plan.focusedStep());
+            selected = allocation.steps();
         }
 
         private void match(EntityPlayer player, RecipeMachines catalog, ChunkPosition pos) {
@@ -509,7 +511,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             java.util.Set<String> maps = MachineWindow.recipeMaps(player.worldObj.getTileEntity(
                     pos.chunkPosX, pos.chunkPosY, pos.chunkPosZ));
             Map<String, Boolean> supported = new HashMap<>();
-            List<Plan.Step> steps = Stream.concat(plan.steps.stream(), plan.blocked.stream())
+            List<Plan.Step> steps = Stream.concat(plan.displaySteps.stream(), plan.blocked.stream())
                     .filter(step -> supported.computeIfAbsent(step.handlerId,
                             handler -> catalog.matchesWindow(handler, maps, block, catalyst)))
                     .collect(Collectors.toList());
@@ -528,10 +530,10 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             for (int i = 0; i < slots.length; i++) {
                 Slot slot = (Slot) container.inventorySlots.get(i);
                 int index = slot.getSlotIndex();
-                boolean carried = index >= 0 && index < player.inventory.mainInventory.length
-                        && slot.isSlotInInventory(player.inventory, index);
+                boolean playerInventory = index >= 0 && slot.isSlotInInventory(player.inventory, index);
+                boolean carried = playerInventory && index < Backpack.size(player.inventory.mainInventory);
                 BitSet seen = carried ? seenPlayer : seenMachine;
-                ItemStack stack = index < 0 || seen.get(index) ? null : slot.getStack();
+                ItemStack stack = index < 0 || playerInventory && !carried || seen.get(index) ? null : slot.getStack();
                 if (stack != null) {
                     boolean real = stack.stackSize > 0 && MachineWindow.interactive(slot, player)
                             && (carried ? ItemStack.areItemStacksEqual(stack, player.inventory.mainInventory[index])
@@ -666,7 +668,8 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     @Override public void postRenderObjects(GuiContainer gui, int x, int y) {
         if (!Preparation.enabled || gui != Minecraft.getMinecraft().currentScreen) return;
         PreparationClient.drawNotice(gui);
-        Plan.Step focusedStep = trackedPlan.focusedStep();
+        List<Plan.Step> batch = machineBatch(gui);
+        Plan.Step focusedStep = batch.isEmpty() ? trackedPlan.focusedStep() : batch.get(0);
         if (Settings.circuitHints && focusedStep != null && !focusedStep.circuits.isEmpty()) {
             PreparationClient.drawCircuitHint(gui, focusedStep.circuitSuffix, focusedStep.circuits);
         }

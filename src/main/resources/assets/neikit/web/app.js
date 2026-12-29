@@ -21,8 +21,13 @@ function amount(item) {
 
 function makeStep(step, index) {
     const row = element("li", "step");
-    row.dataset.status = step.status;
     const gather = step.status === "GATHER";
+    const carried = step.carriedCrafts;
+    const ready = carried !== undefined && carried !== "0";
+    const partial = ready && carried !== step.crafts;
+    const status = partial ? "PARTIAL" : ready ? "READY"
+        : carried === "0" && step.status === "READY" ? "WAITING" : step.status;
+    row.dataset.status = status;
     const content = element("div", "content");
     const primary = step.items[0];
     content.append(element("div", "product", primary.name));
@@ -34,8 +39,9 @@ function makeStep(step, index) {
         content.append(element("small", "details", details.filter(Boolean).join(" · ")));
     }
     const right = element("div", "right");
-    right.append(element("div", "quantity", gather ? amount(primary) : `×${step.crafts}`));
-    right.append(element("small", "state", copy[step.status]));
+    const rounds = partial ? `${carried}/${step.crafts}` : step.crafts;
+    right.append(element("div", "quantity", gather ? amount(primary) : `×${rounds}`));
+    right.append(element("small", "state", copy[status]));
     row.append(element("span", "position", index === undefined ? "" : String(index + 1)), content, right);
     return row;
 }

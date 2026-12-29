@@ -147,6 +147,7 @@ public final class ClientTracker {
 
     private void invalidateDisplay() {
         machineOverlay.invalidateLayout();
+        MachineRecipePanel.reset();
         HudOverlay.invalidate();
         if (selection != null) selection.tracker.invalidatePlan();
         ticksUntilRefresh = 0;
@@ -301,7 +302,7 @@ public final class ClientTracker {
             selection.language = language;
             selection.updateTree();
         }
-        boolean changed = selection.tracker.updateInventory(mc.thePlayer.inventoryContainer);
+        boolean changed = selection.tracker.updateInventory(mc.thePlayer.inventory.mainInventory);
         if (!scheduled) {
             if (!changed) {
                 return;

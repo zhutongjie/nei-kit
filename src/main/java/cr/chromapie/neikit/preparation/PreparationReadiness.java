@@ -20,6 +20,7 @@ import codechicken.nei.bookmark.BookmarkItem;
 import codechicken.nei.bookmark.BookmarkItem.BookmarkItemType;
 import codechicken.nei.recipe.Recipe.RecipeId;
 import codechicken.nei.recipe.StackInfo;
+import cr.chromapie.neikit.Backpack;
 import cr.chromapie.neikit.CraftableMaterialPull;
 import cr.chromapie.neikit.MachineFluids;
 import cr.chromapie.neikit.MaterialChain;
@@ -74,11 +75,12 @@ final class PreparationReadiness {
         if (current == null) return;
         ItemStack[] player = current.getPlayer().inventory.mainInventory;
         boolean changed = newTree || newContainer || inventoryRevision != current.stock.revision || previousFluids != fluids;
-        if (previousPlayer.length != player.length) {
-            previousPlayer = Arrays.copyOf(previousPlayer, player.length);
+        int size = Backpack.size(player);
+        if (previousPlayer.length != size) {
+            previousPlayer = Arrays.copyOf(previousPlayer, size);
             changed = true;
         }
-        for (int i = 0; i < player.length; i++) {
+        for (int i = 0; i < size; i++) {
             if (!ItemStack.areItemStacksEqual(previousPlayer[i], player[i])) {
                 previousPlayer[i] = ItemStack.copyItemStack(player[i]);
                 changed = true;
@@ -87,7 +89,7 @@ final class PreparationReadiness {
         if (!changed) return;
         inventoryRevision = current.stock.revision;
         previousFluids = fluids;
-        demand.count(ItemStackAmount.of(Arrays.asList(player)), Arrays.asList(current.stock.slots()), fluids, taken);
+        demand.count(Backpack.count(player), Arrays.asList(current.stock.slots()), fluids, taken);
     }
 
     Step step(RecipeId recipe) {

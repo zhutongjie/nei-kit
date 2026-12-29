@@ -46,6 +46,7 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import cpw.mods.fml.common.network.FMLNetworkEvent;
 import cpw.mods.fml.relauncher.Side;
+import cr.chromapie.neikit.Backpack;
 import cr.chromapie.neikit.InputAllocation.Hint;
 import cr.chromapie.neikit.MachineFluids;
 
@@ -103,7 +104,7 @@ public final class PreparationClient {
 
         boolean received(Minecraft mc) {
             if (sentVersion == version) return false;
-            ItemStackAmount now = ItemStackAmount.of(Arrays.asList(mc.thePlayer.inventory.mainInventory));
+            ItemStackAmount now = Backpack.count(mc.thePlayer.inventory.mainInventory);
             ItemStackAmount remaining = new ItemStackAmount();
             addStock(remaining);
             return PreparationInventory.transferred(requested, carried, staged, now, remaining);
@@ -219,7 +220,7 @@ public final class PreparationClient {
     public static ItemStackAmount workbenchInventory(GuiContainer gui) {
         // The real slots include the expansion chest and the result preview.
         PreparationContainer container = (PreparationContainer) gui.inventorySlots;
-        ItemStackAmount available = ItemStackAmount.of(Arrays.asList(gui.mc.thePlayer.inventory.mainInventory));
+        ItemStackAmount available = Backpack.count(gui.mc.thePlayer.inventory.mainInventory);
         addStock(available);
         for (int i = 0; i < container.matrix.getSizeInventory(); i++) {
             ItemStack item = container.matrix.getStackInSlot(i);

@@ -27,6 +27,7 @@ neikit.web.SNAPSHOT_OFF=Enable the inventory snapshot in the NEI crafting tree t
 neikit.web.EMPTY=The selected bookmark group has no recipes.
 neikit.web.COMPLETE=The crafting plan is complete.
 neikit.web.GATHER=Gather
+neikit.web.PARTIAL=Partial
 neikit.web.READY=Ready
 neikit.web.STAGED=Ready with staged materials
 neikit.web.WAITING=Needs inputs
@@ -84,6 +85,8 @@ neikit.machine.input.shared=%s · %s machines
 
 neikit.bookmark.pull_craftable=[NEIK] Take materials for craftable recipes
 
+neikit.preparation.heading=Prep
+neikit.preparation.filter_empty=No stock for this machine
 neikit.preparation.title=Preparation Area
 neikit.preparation.chests=Chests
 neikit.preparation.chests.tooltip=27 slots per chest, up to 32. Empty the area to remove chests.

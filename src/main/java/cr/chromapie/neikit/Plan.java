@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumChatFormatting;
 
+import codechicken.nei.bookmark.BookmarkItem;
 import codechicken.nei.recipe.Recipe.RecipeId;
 import codechicken.nei.recipe.StackInfo;
 
@@ -74,7 +75,7 @@ public final class Plan {
     }
 
     static final class Step {
-        transient long carriedCrafts;
+        long carriedCrafts;
 
         boolean partial() {
             return carriedCrafts > 0 && carriedCrafts < crafts;
@@ -83,6 +84,16 @@ public final class Plan {
         String roundLabel() {
             return partial() ? carriedCrafts + "/" + crafts : Long.toString(crafts);
         }
+        String machineLabel() {
+            return circuitSuffix.isEmpty() ? handler : circuitSuffix + " " + handler;
+        }
+
+        boolean compatible(Step other) {
+            return recipeId != null && other.recipeId != null
+                    && MaterialChain.sameSetup(recipeId, ingredients, other.recipeId, other.ingredients);
+        }
+
+        transient List<BookmarkItem> ingredients = Collections.emptyList();
         transient RecipeId recipeId;
         transient ItemStack missingInput;
         transient long missingAmount;

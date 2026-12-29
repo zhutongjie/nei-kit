@@ -115,24 +115,35 @@ final class PreparationLayout {
             Map<RecipeId, Integer> portions) {
         if (matching == null) return amount;
         int units = stored.fluidCellAmount;
-        RecipeId matchingRecipe = null;
+        RecipeId owner = null;
         boolean shared = false;
         for (Ingredient input : matching) {
             if (!MaterialChain.acceptsContainer(input.item, stored.itemStack)) continue;
             RecipeId recipe = input.item.recipeId;
-            if (matchingRecipe == null) matchingRecipe = recipe;
-            else if (!matchingRecipe.equals(recipe)) shared = true;
+            if (owner == null) owner = recipe;
+            else if (!owner.equals(recipe)) shared = true;
             if (input.remaining <= 0 || onlyRecipe != null && !onlyRecipe.equals(recipe)) continue;
             int used = (int) Math.min(amount, 1 + (input.remaining - 1) / units);
             if (portions != null) portions.merge(recipe, used, Integer::sum);
-            input.remaining -= (long) used * units;
+            long consumed = Math.min(input.remaining, (long) used * units);
+            input.remaining -= consumed;
+            if (onlyRecipe != null) input.credited += consumed;
             amount -= used;
             if (amount == 0) return 0;
         }
-        if (portions != null && matchingRecipe != null && !shared) {
-            portions.merge(matchingRecipe, amount, Integer::sum);
-            return 0;
+        // A manual withdrawal may have been put back. Restore only unambiguous
+        // credits so loose items shared by other recipes cannot revive a withdrawn group.
+        if (!shared && portions != null) {
+            for (Ingredient input : matching) {
+                if (input.credited == 0 || !MaterialChain.acceptsContainer(input.item, stored.itemStack)) continue;
+                int used = (int) Math.min(amount, 1 + (input.credited - 1) / units);
+                portions.merge(input.item.recipeId, used, Integer::sum);
+                input.credited = Math.max(0, input.credited - (long) used * units);
+                amount -= used;
+                if (amount == 0) break;
+            }
         }
+        // Surplus stays in loose stock even if just one recipe accepts this material.
         return amount;
     }
 
@@ -172,6 +183,7 @@ final class PreparationLayout {
     private static final class Ingredient {
         final BookmarkItem item;
         long remaining;
+        long credited;
 
         Ingredient(BookmarkItem input) {
             item = input;

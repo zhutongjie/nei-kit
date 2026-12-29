@@ -10,9 +10,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
-import net.minecraft.inventory.Container;
-import net.minecraft.inventory.Slot;
-import net.minecraft.inventory.SlotCrafting;
 import net.minecraft.item.ItemStack;
 
 import codechicken.nei.ItemStackAmount;
@@ -48,6 +45,8 @@ final class CraftingPlanTracker {
 
     void clearTree() {
         solver = null;
+        discardInventory();
+        extracted = null;
         calculated = null;
         chain = Collections.emptyList();
         positions = Collections.emptyList();
@@ -80,17 +79,13 @@ final class CraftingPlanTracker {
         calculated = null;
     }
 
-    boolean updateInventory(Container container) {
-        if (isComplete()) {
-            return false;
-        }
-        boolean changed = slots == null || slots.length != container.inventorySlots.size();
-        if (changed) {
-            slots = new ItemStack[container.inventorySlots.size()];
-        }
+    boolean updateInventory(ItemStack[] backpack) {
+        if (isComplete()) return false;
+        int size = Backpack.size(backpack);
+        boolean changed = slots == null || slots.length != size;
+        if (changed) slots = new ItemStack[size];
         for (int i = 0; i < slots.length; i++) {
-            Slot slot = (Slot) container.inventorySlots.get(i);
-            ItemStack stack = slot instanceof SlotCrafting ? null : slot.getStack();
+            ItemStack stack = backpack[i];
             if (!ItemStack.areItemStacksEqual(slots[i], stack)) {
                 slots[i] = ItemStack.copyItemStack(stack);
                 changed = true;
@@ -107,10 +102,7 @@ final class CraftingPlanTracker {
             staged = stock;
         }
         if (changed) {
-            ItemStackAmount snapshot = new ItemStackAmount();
-            for (ItemStack stack : slots) {
-                if (stack != null) snapshot.add(stack);
-            }
+            ItemStackAmount snapshot = Backpack.count(slots);
             changed = !snapshot.equals(inventory);
             inventory = snapshot;
         }

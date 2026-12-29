@@ -158,6 +158,17 @@ public final class PreparationLayoutChecks {
         check(filtered[0].amount == 4 && filtered[1].amount == 7 && filtered[11] == null,
                 "Machine filtering retains assigned shares and hides loose stock");
 
+        for (int need : new int[] {1, 3, 5, 8, 17, 32}) {
+            List<BookmarkItem> demand = Collections.singletonList(ingredient(first, iron, need));
+            ItemStack[] extra = { StockMoves.copyWithCount(iron, need + 16) };
+            Cell[] all = PreparationLayout.build(extra, 27, demand, Collections.emptyList()).get(0);
+            check(all[0].amount == need && first.equals(all[0].recipe) && all[1].amount == 16 && all[1].recipe == null,
+                    "A single recipe keeps its surplus outside the colored group");
+            Cell[] only = PreparationLayout.build(extra, 27, demand, Collections.emptyList(), Collections.emptyMap(),
+                    first.getHandlerName()).get(0);
+            check(only[0].amount == need && only[1] == null, "The filter omits unused units from a split stack");
+        }
+
         RecipeId press = RecipeId.of(new ItemStack(Items.minecart), "press", Arrays.asList(iron, coal));
         List<BookmarkItem> mixed = Arrays.asList(ingredient(first, iron, 12), ingredient(press, iron, 7),
                 ingredient(press, coal, 9));
@@ -523,6 +534,10 @@ public final class PreparationLayoutChecks {
         Cell[] page = PreparationLayout.build(stored, 27, demand.recipeIngredients, taken).get(0);
         check(last.equals(page[0].recipe), "Restaged components keep the target recipe after its share was withdrawn");
         check(last.equals(page[1].recipe), "Nonconsumed inputs belong to the final recipe");
+        Cell[] restored = PreparationLayout.build(new ItemStack[] {StockMoves.copyWithCount(component, 3), tool}, 27,
+                demand.recipeIngredients, taken).get(0);
+        check(last.equals(restored[0].recipe) && restored[0].amount == 1 && restored[2].recipe == null
+                && restored[2].amount == 2, "Returning stock never restores more than the credited amount");
         demand.count(ItemStackAmount.of(Arrays.asList(stored)), Collections.emptyList(), MachineFluids.EMPTY, Collections.emptyList());
         Step target = demand.steps.get(last);
         check(target.materialStatus(page[0].variant) == MaterialStatus.READY
