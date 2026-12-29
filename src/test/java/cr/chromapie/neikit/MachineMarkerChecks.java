@@ -142,6 +142,7 @@ public final class MachineMarkerChecks {
         checkFavorites();
         checkRecipeTabs();
         checkSetupSuggestions();
+        checkCoverTools();
         checkInputIcons();
         System.out.println(checks + " crafting tracker and machine marker checks passed");
         PreparationLayoutChecks.run();
@@ -1252,6 +1253,42 @@ public final class MachineMarkerChecks {
                     new ItemStackAmount(), mixedStock, MachineFluids.EMPTY, "gt.recipe.extruder", new ItemStack[36]);
             check(split.size() == 1 && split.getOrDefault(material, 0) == 15,
                     "Different condensed settings never combine merely because the tools are not consumed");
+        }
+    }
+
+    private static void checkCoverTools() {
+        check(CoverHints.isChest("cover.chest") && CoverHints.isChest("cover.chest.NORTH")
+                && CoverHints.isChest("cover.chest.DOWN") && !CoverHints.isChest("cover.chest_filter.NORTH")
+                && !CoverHints.isChest("mold_selector"), "Only chest covers expose the extension slots");
+        check(CoverHints.chestSlot("cover_chest_items") && !CoverHints.chestSlot("player_inventory")
+                && !CoverHints.chestSlot(null), "A standalone cover must not tint the player's own slots");
+        for (int size : new int[] {9, 12, 15}) {
+            List<BookmarkItem> tree = new ArrayList<>();
+            ItemStack mold = new ItemStack(Items.brick, 0, size);
+            ItemStack other = new ItemStack(Items.brick, 0, size + 1);
+            addPullRecipe(tree, "gt.recipe.extruder", new ItemStack(Items.diamond), 3,
+                    new ItemStack(Items.gold_ingot, 2), mold);
+            Plan.Step current = diamondStep(new PlanSolver(tree, Collections.emptySet())
+                    .calculate(new ItemStackAmount(), new ItemStackAmount()));
+            tree.clear();
+            addPullRecipe(tree, "gt.recipe.extruder", new ItemStack(Items.diamond), 1,
+                    new ItemStack(Items.gold_ingot), other);
+            Plan.Step next = diamondStep(new PlanSolver(tree, Collections.emptySet())
+                    .calculate(new ItemStackAmount(), new ItemStackAmount()));
+            ItemStack[] slots = new ItemStack[size];
+            slots[0] = new ItemStack(Items.brick, 1, size + 1);
+            slots[1] = new ItemStack(Items.gold_ingot, 2);
+            slots[2] = new ItemStack(Items.brick, 1, size).setStackDisplayName("different NBT");
+            slots[size - 1] = new ItemStack(Items.brick, 1, size);
+            for (int i = 0; i < size; i++) {
+                check(CoverHints.recommended(current, slots[i]) == (i == size - 1)
+                        && CoverHints.recommended(next, slots[i]) == (i == 0),
+                        "A cover follows the current mold, including the last slot of each tier");
+            }
+            slots[size - 1] = null;
+            check(!CoverHints.recommended(current, slots[size - 1]) && !CoverHints.recommended(current, mold)
+                    && current.machineDemands.size() == 1 && current.sortInputs.size() == 1,
+                    "Removing a stored mold clears its hint without adding material demand");
         }
     }
 

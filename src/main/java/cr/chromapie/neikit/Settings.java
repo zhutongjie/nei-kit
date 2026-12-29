@@ -147,7 +147,7 @@ final class Settings {
         maxRows = file.getInt("maxRows", HUD, 8, 1, 40, "Maximum number of visible steps.", KEY + "hud.maxRows");
         maxWidth = file.getInt("maxWidth", HUD, 220, 100, 500, "Maximum width in scaled pixels.", KEY + "hud.maxWidth");
         showReusableItems = file.getBoolean("showReusableItems", HUD, true,
-                "Show reusable inputs alongside circuits on the HUD and machine markers.", KEY + "hud.showReusableItems");
+                "Show reusable tools on the HUD and machines, and highlight them in chest covers.", KEY + "hud.showReusableItems");
         lanEnabled = file.getBoolean("enabled", LAN, false, "Share the crafting plan on the local IPv4 network.",
                 KEY + "lan.enabled");
         lanPort = file.getInt("port", LAN, 8765, 1, 65535, "HTTP listening port.", KEY + "lan.port");

@@ -40,8 +40,9 @@ import codechicken.nei.api.IGuiContainerOverlay;
 import codechicken.nei.guihook.GuiContainerManager;
 import codechicken.nei.guihook.IContainerDrawHandler;
 import codechicken.nei.guihook.IContainerInputHandler;
-import cpw.mods.fml.client.registry.ClientRegistry;
 import codechicken.nei.recipe.StackInfo;
+import cpw.mods.fml.client.registry.ClientRegistry;
+import cpw.mods.fml.common.Loader;
 import cr.chromapie.neikit.InputAllocation.Hint;
 import cr.chromapie.neikit.MachineReadiness.Allocation;
 import cr.chromapie.neikit.MachineReadiness.Supply;
@@ -686,12 +687,19 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
 
     void drawSetup(GuiContainer gui) {
         if ((!Settings.circuitHints && !Settings.showReusableItems) || trackedPlan.state != Plan.State.ACTIVE
-                || !PreparationClient.isModularScreen(gui) || !cpw.mods.fml.common.Loader.isModLoaded("gregtech")) return;
+                || !Loader.isModLoaded("gregtech")) return;
+        boolean modern = PreparationClient.isModularScreen(gui);
+        if (!modern && (!Settings.showReusableItems || !Loader.isModLoaded("modularui")
+                || !CoverHints.Legacy.supports(gui))) return;
         Window current = gui == screen && window != null && window.container == gui.inventorySlots ? window : null;
         boolean matched = current != null && !current.matching.isEmpty();
         Plan.Step step = setupStep(trackedPlan, machineBatch(gui),
                 matched ? current.matching.values() : Collections.emptyList());
         if (step == null) return;
+        if (!modern) {
+            if (!step.reusable.isEmpty()) CoverHints.Legacy.visit(gui, step, SetupHints::markReusable);
+            return;
+        }
         boolean bus = current != null && MachineWindow.inputBus(current.tile);
         SetupHints.draw(gui, step, matched, bus);
     }

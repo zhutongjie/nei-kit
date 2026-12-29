@@ -15,7 +15,7 @@ neikit.web.READY=材料齊全
 neikit.web.STAGED=材料齊全，需從備料區取料
 neikit.web.WAITING=待備料
 
-neikit.config.hud.showReusableItems=在電路旁顯示其他不消耗物品
+neikit.config.hud.showReusableItems=顯示可重複使用的物品並在槽位擴充中醒目標示
 neikit.config.machines=機械與材料提示
 neikit.config.machines.enabled=顯示世界機器標記
 neikit.config.machines.inputHints=機械投料高亮

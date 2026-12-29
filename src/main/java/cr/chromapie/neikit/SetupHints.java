@@ -1,5 +1,6 @@
 package cr.chromapie.neikit;
 
+import java.awt.Rectangle;
 import java.util.List;
 
 import net.minecraft.client.gui.FontRenderer;
@@ -35,9 +36,11 @@ final class SetupHints {
         if (!circuit && !tool) return;
         ModularScreen screen = ((IMuiScreen) gui).getScreen();
         if (screen == null) return;
+        if (tool) CoverHints.Modern.visit(screen.getPanelManager().getOpenPanels(), step, SetupHints::markReusable);
         ModularPanel panel = screen.getPanelManager().getTopMostPanel();
         if (panel == null || !panel.isValid()) return;
         String name = panel.getName();
+        if (CoverHints.isChest(name)) return;
         boolean programmer = "circuit_programmer".equals(name);
         boolean circuits = programmer || "programmed_circuit".equals(name) || "circuit_selector".equals(name);
         boolean molds = "mold_selector".equals(name);
@@ -80,8 +83,20 @@ final class SetupHints {
         for (IWidget child : children) highlight(child, step, circuit, tool, selector, programmer);
     }
 
-    private static void outline(Area cell, int color) {
-        int x = cell.x(), y = cell.y(), r = cell.ex(), b = cell.ey();
+    static void markReusable(Rectangle cell) {
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT | GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            GuiContainerManager.enable2DRender();
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            Gui.drawRect(cell.x, cell.y, cell.x + cell.width, cell.y + cell.height, 0x48000000 | TOOL);
+            outline(cell, TOOL);
+        } finally {
+            GL11.glPopAttrib();
+        }
+    }
+
+    private static void outline(Rectangle cell, int color) {
+        int x = cell.x, y = cell.y, r = x + cell.width, b = y + cell.height;
         int tint = 0xFF000000 | color;
         Gui.drawRect(x, y, r, y + 1, tint);
         Gui.drawRect(x, b - 1, r, b, tint);
