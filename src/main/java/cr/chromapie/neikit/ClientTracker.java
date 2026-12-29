@@ -95,6 +95,7 @@ public final class ClientTracker {
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
                 .registerReloadListener(manager -> {
                     machineOverlay.invalidateLayout();
+        if (selection != null) selection.tracker.invalidatePlan();
                     recipeTabs.invalidate();
                 });
         Runtime.getRuntime().addShutdownHook(new Thread(lan::close, "NEI Kit LAN shutdown"));
@@ -114,7 +115,7 @@ public final class ClientTracker {
                 if (group != null && (reopening || selection == null || selection.grid != grid || selection.group != group
                         || selection.groupId != groupId || selection.world != NEIClientConfig.world)) {
                     if (Preparation.enabled && selection != null && selection.group != group) {
-                        PreparationClient.clearExtractedRecipe();
+                        PreparationClient.resetTransfers();
                     }
                     selection = new Selection(grid, groupId, group, NEIClientConfig.world);
                 }
@@ -271,7 +272,9 @@ public final class ClientTracker {
             plan = snapshotEnabled ? Plan.EMPTY : Plan.SNAPSHOT_OFF;
             return;
         }
-        boolean tracking = snapshotEnabled && (Settings.hudEnabled || Settings.machineMarkers || Settings.inputHints || lan.isOpen());
+        boolean tracking = snapshotEnabled && (Settings.hudEnabled || Settings.machineMarkers || Settings.inputHints
+                || Settings.inventoryHints || Settings.inventoryPreview || Settings.machinePreview
+                || Preparation.enabled && (Settings.circuitHints || InputHints.INSTANCE.sortBound()) || lan.isOpen());
         boolean scheduled = ticksUntilRefresh-- <= 0;
         scheduled |= tracking && (!language.equals(selection.language) || plan == Plan.SNAPSHOT_OFF);
         if (scheduled) {
@@ -298,7 +301,7 @@ public final class ClientTracker {
             }
             selection.updateTree();
         }
-        Plan current = selection.tracker.refresh(language, scheduled);
+        Plan current = selection.tracker.refresh(language, scheduled || changed);
         if (current != null) {
             plan = current;
         }

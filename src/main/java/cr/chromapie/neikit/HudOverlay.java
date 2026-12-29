@@ -32,7 +32,7 @@ final class HudOverlay {
     private HudOverlay() {}
 
     private static Dimension previewSize(Plan plan, int width) {
-        if (!plan.canPreview()) {
+        if (!Settings.hudPreview || !plan.canPreview()) {
             preview = null;
             return new Dimension();
         }
@@ -81,7 +81,7 @@ final class HudOverlay {
         int contentWidth = width - 2 * PAD;
         Dimension size = previewSize(plan, contentWidth);
         int available = plan.displaySteps.isEmpty() ? 0
-                : screenHeight - height - lineHeight - rowHeight(font, plan.displaySteps.get(0)) - PAD;
+                : screenHeight - height - lineHeight - rowHeight(font, plan.displaySteps.get(0), true) - PAD;
         float scale = size.height == 0 ? 0 : Math.max(0, Math.min(1F,
                 Math.min((float) contentWidth / size.width, (float) available / size.height)));
         int previewHeight = scale > 0 ? (int) Math.ceil(size.height * scale) + PAD : 0;
@@ -89,7 +89,7 @@ final class HudOverlay {
         int rows = 0;
         int limit = Math.min(plan.displaySteps.size(), Settings.maxRows);
         while (rows < limit) {
-            int nextHeight = rowHeight(font, plan.displaySteps.get(rows));
+            int nextHeight = rowHeight(font, plan.displaySteps.get(rows), rows == 0);
             if (height + nextHeight > screenHeight) {
                 break;
             }
@@ -100,7 +100,8 @@ final class HudOverlay {
         if (overflow) {
             height += lineHeight;
             while (rows > 0 && height > screenHeight) {
-                height -= rowHeight(font, plan.displaySteps.get(--rows));
+                rows--;
+                height -= rowHeight(font, plan.displaySteps.get(rows), rows == 0);
             }
         }
         int xInset = Math.min(Settings.offsetX, resolution.getScaledWidth() - width);
@@ -122,8 +123,11 @@ final class HudOverlay {
             int rowY = y + headerHeight - PAD;
             for (int i = 0; i < rows; i++) {
                 Plan.Step step = plan.displaySteps.get(i);
-                int rowHeight = rowHeight(font, step);
-                drawStep(font, step, x, rowY, width, rowHeight);
+                int rowHeight = rowHeight(font, step, i == 0);
+                if (i == 0 && step == plan.focusedStep()) {
+                    Gui.drawRect(x + 1, rowY, x + width - 1, rowY + rowHeight, 0x354B7297);
+                }
+                drawStep(font, step, x, rowY, width, rowHeight, i == 0);
                 rowY += rowHeight;
                 if (i == 0 && previewHeight > 0) {
                     drawPreview(plan, x + PAD, rowY, contentWidth, size, scale);
@@ -145,52 +149,59 @@ final class HudOverlay {
         return new Rectangle(x, y, width, height);
     }
 
-    private static int rowHeight(FontRenderer font, Plan.Step step) {
-        return Math.max(ROW_HEIGHT, textHeight(font, step) + 4);
+    private static boolean showMissing(Plan.Step step, boolean first) {
+        return first && Settings.nextInput && step.carriedCrafts == 0 && step.missingInput != null;
     }
 
-    private static int textHeight(FontRenderer font, Plan.Step step) {
-        return step.inputIcons().isEmpty() ? font.FONT_HEIGHT : font.FONT_HEIGHT + 1 + Math.max(font.FONT_HEIGHT, OverlayItems.SIZE);
+    private static int rowHeight(FontRenderer font, Plan.Step step, boolean first) {
+        int lines = font.FONT_HEIGHT;
+        if (Settings.statusLabels || !step.inputIcons().isEmpty() || first && step.status != Plan.Status.GATHER) {
+            lines += 2 + (step.inputIcons().isEmpty() ? font.FONT_HEIGHT : Math.max(font.FONT_HEIGHT, OverlayItems.SIZE));
+        }
+        if (showMissing(step, first)) lines += font.FONT_HEIGHT + 2;
+        return Math.max(ROW_HEIGHT, lines + 5);
     }
 
-    private static void drawStep(FontRenderer font, Plan.Step step, int x, int y, int width, int rowHeight) {
+    private static void drawStep(FontRenderer font, Plan.Step step, int x, int y, int width, int height, boolean first) {
         Plan.Product item = step.items.get(0);
         boolean gather = step.status == Plan.Status.GATHER;
-        String status = statusKey(step);
-        int color = step.carriedReady ? 0x50FF89 : gather ? 0xFF7474
+        int color = step.partial() ? 0x54DAFF : step.carriedCrafts > 0 ? 0x50FF89 : gather ? 0xFF7474
                 : step.status == Plan.Status.STAGED ? 0xDF94FF : 0xFFBB42;
-        Gui.drawRect(x + 1, y + 1, x + 3, y + rowHeight - 1, 0xFF000000 | color);
-        OverlayItems.draw(x + PAD, y + (rowHeight - OverlayItems.SIZE) / 2, item.icon, true, "");
-        long count = gather ? item.amount : step.crafts;
-        String prefix = gather ? "" : "×";
-        String suffix = gather && item.fluid ? " L" : "";
-        String quantity = prefix + count + suffix;
-        if (font.getStringWidth(quantity) > width - 2 * PAD - 25) {
-            quantity = prefix + ReadableNumberConverter.INSTANCE.toWideReadableForm(count) + suffix;
+        if (Settings.statusLabels) Gui.drawRect(x + 1, y + 1, x + 3, y + height - 1, 0xFF000000 | color);
+        OverlayItems.draw(x + PAD, y + 2, item.icon, true, "");
+        int left = x + PAD + 20;
+        int right = x + width - PAD;
+        int top = y + 2;
+        String quantity = gather ? item.amount + (item.fluid ? " L" : "") : "×" + step.roundLabel();
+        if (font.getStringWidth(quantity) > (right - left) / 2) {
+            String max = ReadableNumberConverter.INSTANCE.toWideReadableForm(gather ? item.amount : step.crafts);
+            quantity = gather ? max + (item.fluid ? " L" : "") : "×" + (step.partial()
+                    ? ReadableNumberConverter.INSTANCE.toWideReadableForm(step.carriedCrafts) + "/" : "") + max;
         }
-        int quantityX = x + width - PAD - font.getStringWidth(quantity);
-        int textY = y + (rowHeight - textHeight(font, step)) / 2;
-        int itemX = x + PAD + 20;
-        int handlerX = itemX;
+        int amountWidth = Math.min(font.getStringWidth(quantity), Math.max(0, right - left - 16));
         String name = step.items.size() == 1 ? item.name : item.name + " +" + (step.items.size() - 1);
-        String badge = I18n.format("neikit.hud.status." + status);
-        int available = quantityX - itemX - PAD;
-        int badgeWidth = Math.min(font.getStringWidth(badge) + 4, available / 2);
-        if (badgeWidth > 4) {
-            Gui.drawRect(itemX, textY - 1, itemX + badgeWidth, textY + font.FONT_HEIGHT, 0x42000000 | color);
-            text(font, badge, itemX + 2, textY, badgeWidth - 4, color);
-            itemX += badgeWidth + 3;
+        text(font, name, left, top, right - left - amountWidth - 3, Settings.statusLabels ? TEXT : color);
+        text(font, quantity, right - amountWidth, top, amountWidth, color);
+        top += font.FONT_HEIGHT + 2;
+        int lineHeight = step.inputIcons().isEmpty() ? font.FONT_HEIGHT : Math.max(font.FONT_HEIGHT, OverlayItems.SIZE);
+        if (Settings.statusLabels) {
+            String label = I18n.format("neikit.hud.status." + statusKey(step));
+            int labelWidth = Math.min(font.getStringWidth(label), right - left);
+            text(font, label, left, top + (lineHeight - font.FONT_HEIGHT) / 2, labelWidth, color);
+            left += labelWidth + 4;
         }
-        text(font, name, itemX, textY, quantityX - itemX - PAD, TEXT);
-        font.drawStringWithShadow(quantity, quantityX, textY, TEXT);
-        if (!step.inputIcons().isEmpty()) {
-            int labelWidth = x + width - PAD - handlerX;
-            drawHandler(font, step, handlerX, textY + font.FONT_HEIGHT + 1, labelWidth);
+        if (!gather && (Settings.statusLabels || first || !step.inputIcons().isEmpty()) && left < right) {
+            drawHandler(font, step, left, top, right - left);
+        }
+        if (showMissing(step, first)) {
+            String shortage = I18n.format("neikit.hud.shortage", step.missingAmount, step.missingInput.getDisplayName());
+            text(font, shortage, x + PAD, top + lineHeight + 2, width - 2 * PAD, color);
         }
     }
 
     static String statusKey(Plan.Step step) {
-        if (step.carriedReady) return "ready";
+        if (step.partial()) return "partial";
+        if (step.carriedCrafts > 0) return "ready";
         if (step.status == Plan.Status.GATHER) return "gather";
         return step.status == Plan.Status.STAGED ? "staged" : "missing";
     }
@@ -229,7 +240,7 @@ final class HudOverlay {
         int count = Math.min(step.inputIcons().size(), (width + OverlayItems.GAP) / OverlayItems.PITCH);
         String label = step.circuitSuffix.isEmpty() ? step.handler : step.circuitSuffix + " " + step.handler;
         String title = fit(font, label, width - count * OverlayItems.PITCH);
-        int height = Math.max(font.FONT_HEIGHT, OverlayItems.SIZE);
+        int height = step.inputIcons().isEmpty() ? font.FONT_HEIGHT : Math.max(font.FONT_HEIGHT, OverlayItems.SIZE);
         font.drawStringWithShadow(title, left, top + (height - font.FONT_HEIGHT) / 2, MUTED);
         int iconX = title.isEmpty() ? left : left + font.getStringWidth(title) + OverlayItems.GAP;
         OverlayItems.drawInputs(step, count, iconX, top + (height - OverlayItems.SIZE) / 2);

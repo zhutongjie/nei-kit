@@ -69,8 +69,16 @@ public final class PreparationClient {
     private static List<ItemStack> extractedItems;
 
     public static RecipeId extractedRecipe(ItemStackAmount carried) {
-        if (extracted != null && extractedItems.stream().noneMatch(carried::contains)) clearExtractedRecipe();
+        if (extracted != null && extractedItems.stream().noneMatch(carried::contains)) {
+            extracted = null;
+            extractedItems = null;
+        }
         return extracted;
+    }
+
+    public static void resetTransfers() {
+        pendingRecipe = null;
+        clearExtractedRecipe();
     }
 
     public static void clearExtractedRecipe() {
@@ -357,6 +365,10 @@ public final class PreparationClient {
     public static boolean pullRound(GuiContainer gui, ItemStackAmount requested, RecipeId recipe,
             ItemStackAmount carried, ItemStackAmount staged) {
         if (!available() || gui.mc.thePlayer.inventory.getItemStack() != null) return false;
+        if (pendingRecipe != null && Minecraft.getSystemTime() <= pendingRecipe.deadline) {
+            notice("pending");
+            return false;
+        }
         List<ItemStack> items = new ArrayList<>(requested.values());
         PendingRecipe transfer = new PendingRecipe(recipe, items, carried, staged);
         if (PreparationNetwork.Pull.sendRound(gui.inventorySlots.windowId, items)) pendingRecipe = transfer;

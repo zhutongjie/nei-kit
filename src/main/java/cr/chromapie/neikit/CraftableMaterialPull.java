@@ -57,6 +57,10 @@ public final class CraftableMaterialPull {
                 group.collapsedRecipes);
     }
 
+    public static boolean groupingEnabled() {
+        return Settings.batchMachines;
+    }
+
     public static boolean supports(GuiContainer gui) {
         return gui != null && (Preparation.enabled && PreparationClient.isPreparationScreen(gui)
                 || BookmarkContainerInfo.getBookmarkContainerHandler(gui) != null);
@@ -189,7 +193,7 @@ public final class CraftableMaterialPull {
         PhysicalStock stock = new PhysicalStock(chain);
         StackInfo.pauseItemDamageSound(true);
         try {
-            if (inventory != null && !player.isEmpty()) {
+            if (inventory != null && Settings.preferCarried && !player.isEmpty()) {
                 // Score against the backpack alone, before adding staged stock. Stable ties keep tree order.
                 PhysicalStock carried = new PhysicalStock(player, Collections.emptyMap());
                 Map<RecipeId, Double> scores = new HashMap<>();
@@ -202,6 +206,8 @@ public final class CraftableMaterialPull {
             // NEI has already combined shared downstream demand in each recipe multiplier.
             // All compatible recipes share the same reservation, including the last free backpack slot.
             RecipeId picked = null;
+            Reservation empty = stock.reserved;
+            Map<RecipeId, Reservation> covered = new LinkedHashMap<>();
             for (RecipeId recipe : order) {
                 if (inventory == null) {
                     stock.reserve(recipe, pending.get(recipe));
@@ -209,18 +215,36 @@ public final class CraftableMaterialPull {
                 }
                 if (machine != null && !machine.equals(recipe.getHandlerName())) continue;
                 if (picked != null) {
-                    boolean sameProduct = StackInfo.equalItemAndNBT(picked.getResult(), recipe.getResult(), true);
-                    if (picked.getHandlerName().startsWith("gt.recipe.") || recipe.getHandlerName().startsWith("gt.recipe.")) {
-                        if (!MaterialChain.sameSetup(picked, chain.inputs(picked), recipe, chain.inputs(recipe))) continue;
-                    } else if (!sameProduct) continue;
+                    if (canShare(chain, picked, recipe)) stock.fitRounds(recipe, pending.get(recipe), inventory);
+                    continue;
                 }
-                if (stock.fitRounds(recipe, pending.get(recipe), inventory) && picked == null) picked = recipe;
+                // Fully carried steps still consume stock within their own group. Other groups
+                // are independent candidates until the first actual withdrawal is selected.
+                RecipeId group = recipe;
+                for (RecipeId previous : covered.keySet()) {
+                    if (canShare(chain, previous, recipe)) {
+                        group = previous;
+                        break;
+                    }
+                }
+                stock.reserved = covered.getOrDefault(group, empty);
+                if (stock.fitRounds(recipe, pending.get(recipe), inventory)) {
+                    if (stock.materials(stock.reserved).isEmpty()) covered.put(group, stock.reserved);
+                    else picked = recipe;
+                }
             }
             if (picked != null && selected != null) selected.accept(picked);
         } finally {
             StackInfo.pauseItemDamageSound(false);
         }
         return stock.materials(stock.reserved);
+    }
+
+    private static boolean canShare(MaterialChain chain, RecipeId first, RecipeId next) {
+        if (MaterialChain.machineRecipe(first.getHandlerName()) || MaterialChain.machineRecipe(next.getHandlerName())) {
+            return Settings.batchMachines && MaterialChain.sameSetup(first, chain.inputs(first), next, chain.inputs(next));
+        }
+        return StackInfo.equalItemAndNBT(first.getResult(), next.getResult(), true);
     }
 
     private static void addInDependencyOrder(RecipeId recipe, MaterialChain chain, Map<RecipeId, Long> pending,
@@ -257,6 +281,8 @@ public final class CraftableMaterialPull {
             boolean complete;
             int kinds;
             int matched;
+            ItemStack firstMissing;
+            long missingAmount;
             double quantities;
 
             double score() {
@@ -292,45 +318,25 @@ public final class CraftableMaterialPull {
 
         // Each probe starts from the same stock and includes only whole crafts of this recipe.
         boolean fitRounds(RecipeId recipe, long maximum, ItemStack[] inventory) {
-            long low = 1;
-            long high = maximum;
-            Reservation candidate = null;
-            while (low <= high) {
-                long count = low + (high - low) / 2;
+            Reservation candidate = WholeRounds.best(maximum, count -> {
                 Reservation attempt = tryReserve(recipe, count);
-                if (attempt == null || !cr.chromapie.neikit.preparation.StockMoves.fits(inventory, materials(attempt))) {
-                    high = count - 1;
-                } else {
-                    candidate = attempt;
-                    low = count + 1;
-                }
-            }
-            if (candidate == null || materials(candidate).isEmpty()) return false;
+                return attempt != null && cr.chromapie.neikit.preparation.StockMoves.fits(inventory, materials(attempt))
+                        ? attempt : null;
+            });
+            if (candidate == null) return false;
             reserved = candidate;
             return true;
         }
 
         void reserve(RecipeId recipe, long crafts) {
-            // Probe complete batches against the same stock before committing a reservation.
-            Reservation full = tryReserve(recipe, crafts);
-            if (full != null) {
-                reserved = full;
-                return;
-            }
-            Reservation best = reserved;
-            long low = 0;
-            long high = crafts;
-            while (high - low > 1) {
-                long count = low + (high - low) / 2;
-                Reservation attempt = tryReserve(recipe, count);
-                if (attempt == null) {
-                    high = count;
-                } else {
-                    low = count;
-                    best = attempt;
-                }
-            }
-            reserved = best;
+            Reservation best = WholeRounds.best(crafts, count -> tryReserve(recipe, count));
+            if (best != null) reserved = best;
+        }
+
+        long carriedRounds(RecipeId recipe, long limit) {
+            // The one-round match has already succeeded.
+            if (limit <= 1) return limit;
+            return WholeRounds.best(limit, n -> n == 1 || tryReserve(recipe, n) != null ? n : null);
         }
 
         private Reservation tryReserve(RecipeId recipe, long crafts) {
@@ -364,6 +370,10 @@ public final class CraftableMaterialPull {
             missing |= outstanding > 0;
             if (evaluating == null || requested <= 0) return;
             evaluating.kinds++;
+            if (outstanding > 0 && evaluating.firstMissing == null) {
+                evaluating.firstMissing = ingredient.itemStack;
+                evaluating.missingAmount = ingredient.getStackSize(outstanding);
+            }
             long held = requested - outstanding;
             if (held <= 0) return;
             evaluating.matched++;

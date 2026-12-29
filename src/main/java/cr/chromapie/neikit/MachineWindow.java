@@ -3,6 +3,8 @@ package cr.chromapie.neikit;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.LinkedHashSet;
 
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.Container;
@@ -27,6 +29,8 @@ import cr.chromapie.neikit.mixin.GregTechInventoryAccess;
 import cr.chromapie.neikit.preparation.Preparation;
 import gregtech.api.interfaces.metatileentity.IMetaTileEntity;
 import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
+import gregtech.api.interfaces.tileentity.RecipeMapWorkable;
+import gregtech.api.recipe.RecipeMap;
 import gregtech.api.metatileentity.MetaTileEntity;
 import gregtech.api.metatileentity.implementations.MTEBasicMachine;
 import gregtech.api.metatileentity.implementations.MTEHatch;
@@ -58,6 +62,10 @@ final class MachineWindow {
 
     static boolean isGregTech(TileEntity tile) {
         return GT && GregTechMachineProbe.isGregTech(tile);
+    }
+
+    static Set<String> recipeMaps(TileEntity tile) {
+        return isGregTech(tile) ? GregTech.recipeMaps(tile) : Collections.emptySet();
     }
 
     static boolean multiblock(TileEntity tile) {
@@ -144,6 +152,22 @@ final class MachineWindow {
     }
 
     private static final class GregTech {
+        // Add-on controllers can advertise several maps without a corresponding NEI catalyst.
+        static Set<String> recipeMaps(TileEntity tile) {
+            IMetaTileEntity meta = ((IGregTechTileEntity) tile).getMetaTileEntity();
+            if (!(meta instanceof RecipeMapWorkable)) return Collections.emptySet();
+            Set<String> ids = new LinkedHashSet<>();
+            try {
+                for (RecipeMap<?> map : ((RecipeMapWorkable) meta).getAvailableRecipeMaps()) {
+                    if (map != null && map.unlocalizedName != null) ids.add(map.unlocalizedName);
+                }
+            } catch (RuntimeException | LinkageError unavailable) {
+                // Some add-ons initialize their recipe maps only on the server. Keep NEI matching.
+                NeiKit.LOG.debug("Unable to read recipe maps for " + meta.getClass().getName(), unavailable);
+            }
+            return ids;
+        }
+
         static boolean multiblock(TileEntity tile) {
             IMetaTileEntity meta = ((IGregTechTileEntity) tile).getMetaTileEntity();
             return meta instanceof MTEMultiBlockBase || meta instanceof MTEHatch;

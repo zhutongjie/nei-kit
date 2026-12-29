@@ -49,10 +49,14 @@ public final class InputAllocation {
             Trial best = null;
             for (List<Port> group : groups) {
                 if (openPort != null && group.stream().noneMatch(port -> port.pos.equals(openPort))) continue;
-                Trial trial = new Trial(group, openPort);
-                if (trial.prepare(step, machine.ordered) && (best == null || trial.transfer < best.transfer)) {
+                Trial trial = WholeRounds.best(step.crafts, rounds -> {
+                    Trial attempt = new Trial(group, openPort, rounds);
+                    return attempt.prepare(step, machine.ordered) ? attempt : null;
+                });
+                if (trial != null && (best == null || trial.rounds > best.rounds
+                        || trial.rounds == best.rounds && trial.transfer < best.transfer)) {
                     best = trial;
-                    if (trial.transfer == 0) break;
+                    if (trial.rounds == step.crafts && trial.transfer == 0) break;
                 }
             }
             if (best == null) continue;
@@ -63,6 +67,10 @@ public final class InputAllocation {
             best.toLoad.forEach((stack, amount) -> hints.computeIfAbsent(stack, key -> new ArrayList<>())
                     .add(new Hint(step, color, amount)));
         }
+    }
+
+    boolean assigned(Plan.Step step) {
+        return assigned.contains(step);
     }
 
     public static final class Hint {
@@ -89,7 +97,10 @@ public final class InputAllocation {
         final Map<Demand, Port> targets = new IdentityHashMap<>();
         long transfer;
 
-        Trial(List<Port> ports, ChunkPosition openPort) {
+        final long rounds;
+
+        Trial(List<Port> ports, ChunkPosition openPort, long rounds) {
+            this.rounds = rounds;
             this.ports = ports;
             this.openPort = openPort;
         }
@@ -112,7 +123,7 @@ public final class InputAllocation {
                         continue;
                     }
                     if (target == null) return false;
-                    Demand demand = orderedDemand(input, target, step.crafts);
+                    Demand demand = orderedDemand(input, target, rounds);
                     if (demand == null) return false;
                     targets.put(demand, target);
                     (input.item == null ? fluids : items).add(demand);
@@ -120,6 +131,11 @@ public final class InputAllocation {
             } else {
                 for (Demand demand : step.machineDemands) {
                     if (demand.requested > 0) {
+                        if (rounds < step.crafts) {
+                            // Never round down a fractional ingredient or a probabilistic demand.
+                            if (demand.requested % step.crafts != 0) return false;
+                            demand = new Demand(demand.items, demand.fluids, demand.requested / step.crafts * rounds, 0);
+                        }
                         (demand.originalFluid == null ? items : fluids).add(demand);
                     } else if (demand.originalItem != null) {
                         tools.add(demand);

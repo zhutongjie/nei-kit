@@ -45,16 +45,16 @@ public final class MachineRecipePanel extends Widget {
             if (reset || !current.equals(first) || index >= size || size == 1) {
                 first = current;
                 index = 0;
-                next = now + 4000;
+                next = now + Settings.rotationSeconds * 1000L;
             } else if (now >= next) {
                 index = (index + 1) % size;
-                next = now + 4000;
+                next = now + Settings.rotationSeconds * 1000L;
             }
             return index;
         }
 
         void pause(long now) {
-            next = now + 4000;
+            next = now + Settings.rotationSeconds * 1000L;
         }
     }
 
@@ -79,7 +79,7 @@ public final class MachineRecipePanel extends Widget {
             return false;
         }
         int window = gui.inventorySlots.windowId;
-        int size = plan.focusedBatch.size();
+        int size = Settings.rotateBatch ? plan.focusedBatch.size() : 1;
         int index = rotation.select(plan.preview, size, Minecraft.getSystemTime(), window != lastWindow);
         lastWindow = window;
         Plan.Step step = plan.focusedBatch.get(index);
@@ -89,7 +89,7 @@ public final class MachineRecipePanel extends Widget {
             if (ref == null) return false;
             active = new MachineRecipePanel(selected, ref);
         }
-        active.batchLabel = size > 1 ? (index + 1) + "/" + size + "  ×" + step.crafts + "  " + step.items.get(0).name : null;
+        active.batchLabel = size > 1 ? (index + 1) + "/" + size + "  ×" + step.roundLabel() + "  " + step.items.get(0).name : null;
         String name = step.handler.isEmpty() ? active.ref.handler.getRecipeName() : step.handler;
         active.machine = step.circuitSuffix.isEmpty() ? name : step.circuitSuffix + " " + name;
         return active.recipe.w > 0 && active.recipe.h > 0;
@@ -105,6 +105,7 @@ public final class MachineRecipePanel extends Widget {
 
     public static void installInventory(GuiContainer gui, boolean bookmarksVisible) {
         inventoryPreview = false;
+        if (!Settings.inventoryPreview) return;
         Plan plan = InputHints.inventoryPlan(gui);
         if (plan == null || !plan.canPreview() || !prepare(gui, plan)) return;
         int left = (gui.width - 176) / 2;
@@ -148,8 +149,10 @@ public final class MachineRecipePanel extends Widget {
     }
 
     public static boolean replaceMachineBookmarks(GuiContainer gui) {
+        if (!Settings.machinePreview) return false;
         Widget area = LayoutManager.bookmarkPanel;
-        if (area == null || InputHints.inventoryPlan(gui) != null || !prepare(gui, InputHints.matchingPlan(gui))
+        Plan plan = InputHints.matchingPlan(gui);
+        if (area == null || InputHints.inventoryPlan(gui) != null || !InputHints.machinePreviewReady(plan) || !prepare(gui, plan)
                 || !active.fit(area.x, area.y, area.w, area.h) || GuiInfo.hideItemPanelSlot(gui, active.bounds())) {
             return false;
         }

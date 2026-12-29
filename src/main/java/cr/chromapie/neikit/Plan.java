@@ -64,7 +64,7 @@ public final class Plan {
     }
 
     boolean canPreview() {
-        return focusedStep() != null && focusedStep().carriedReady;
+        return focusedStep() != null && focusedStep().carriedCrafts > 0;
     }
 
     Step focusedStep() {
@@ -72,8 +72,19 @@ public final class Plan {
     }
 
     static final class Step {
-        transient boolean carriedReady;
+        transient long carriedCrafts;
+
+        boolean partial() {
+            return carriedCrafts > 0 && carriedCrafts < crafts;
+        }
+
+        String roundLabel() {
+            return partial() ? carriedCrafts + "/" + crafts : Long.toString(crafts);
+        }
         transient RecipeId recipeId;
+        transient ItemStack missingInput;
+        transient long missingAmount;
+        transient double matchScore;
         final Status status;
         final long crafts;
         final transient String handlerId;

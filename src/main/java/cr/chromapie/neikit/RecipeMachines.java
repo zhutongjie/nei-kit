@@ -81,6 +81,15 @@ public final class RecipeMachines {
         return exact == null ? aliases.getOrDefault(name, Collections.emptySet()) : Collections.singleton(exact);
     }
 
+    boolean matchesWindow(String handler, Set<String> maps, Block block, ItemStack catalyst) {
+        if (handler == null) return false;
+        if (maps.contains(handler)) return true;
+        for (Category category : resolve(handler)) {
+            if (maps.contains(category.id) || category.matches(block, catalyst)) return true;
+        }
+        return false;
+    }
+
     Set<String> matchingIds(Block block, ItemStack stack) {
         refresh();
         Set<String> ids = new LinkedHashSet<>();

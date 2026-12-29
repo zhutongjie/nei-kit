@@ -41,6 +41,10 @@ final class CraftingPlanTracker {
         return calculated == null ? Plan.NO_TREE : calculated;
     }
 
+    void invalidatePlan() {
+        if (!isComplete()) calculated = null;
+    }
+
     void clearTree() {
         solver = null;
         calculated = null;
@@ -69,7 +73,7 @@ final class CraftingPlanTracker {
             item.permutations.forEach((key, stack) -> copy.permutations.put(key, stack.copy()));
             chain.add(copy);
         }
-        solver = new PlanSolver(new ArrayList<>(items.values()), collapsed);
+        solver = new PlanSolver(ordered, collapsed);
         calculated = null;
     }
 
@@ -129,7 +133,7 @@ final class CraftingPlanTracker {
                 discardInventory();
             }
         }
-        // Only completion bypasses the normal cadence for publishing active plans.
+        // The caller publishes inventory changes immediately and periodically refreshes the tree.
         return scheduled || isComplete() ? calculated : null;
     }
 

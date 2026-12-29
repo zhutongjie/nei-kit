@@ -76,6 +76,10 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         GuiContainerManager.inputHandlers.addFirst(this);
     }
 
+    boolean sortBound() {
+        return sortKey != null && sortKey.getKeyCode() != Keyboard.KEY_NONE;
+    }
+
     void pollOpenKey(Minecraft mc) {
         if (openKey == null || !openKey.isPressed()) return;
         // Consume queued repeats even when a screen is open so closing it cannot reopen it.
@@ -133,6 +137,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
 
     static List<Integer> order(ItemStack[] inventory, List<Plan.Step> steps, int[] counts,
             Map<Integer, List<Hint>> loads, Backgrounds colors) {
+        java.util.Arrays.fill(counts, 0);
         List<Integer> indices = new ArrayList<>();
         List<Integer> empty = new ArrayList<>();
         int[] left = new int[27];
@@ -155,7 +160,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                     for (Hint hint : loads.get(i)) {
                         if (hint.step != step || left[i] == 0) continue;
                         int take = (int) Math.min(left[i], hint.amount);
-                        if (take < left[i] && free == 0) take = left[i];
+                        if (take < left[i] && (!Settings.splitStacks || free == 0)) take = left[i];
                         if (take < left[i]) free--;
                         counts[indices.size()] = take;
                         indices.add(i);
@@ -166,14 +171,16 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             }
             for (List<ItemStack> variants : step.sortInputs) {
                 if (variants.isEmpty()) continue;
-                int needed = variants.get(0).stackSize;
+                int unit = variants.get(0).stackSize;
+                long rounds = Math.max(1, step.carriedCrafts);
+                long needed = unit == 0 ? 1 : Math.min(rounds, Integer.MAX_VALUE / unit) * unit;
                 for (int i = 0; i < left.length && needed > 0; i++) {
                     if (left[i] == 0) continue;
                     ItemStack stack = inventory[i + 9];
                     if (variants.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) continue;
-                    int take = Math.min(needed, left[i]);
+                    int take = (int) Math.min(needed, left[i]);
                     if (colors != null) colors.colors(stack, step.recipeColor);
-                    if (take < left[i] && free == 0) take = left[i];
+                    if (take < left[i] && (!Settings.splitStacks || free == 0)) take = left[i];
                     if (take < left[i]) free--;
                     counts[indices.size()] = take;
                     indices.add(i);
@@ -185,11 +192,19 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                     ItemStack stack = inventory[i];
                     if (hotbar[i] == 0 || variants.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) continue;
                     colors.colors(stack, step.recipeColor);
-                    int take = Math.min(needed, hotbar[i]);
+                    int take = (int) Math.min(needed, hotbar[i]);
                     hotbar[i] -= take;
                     needed -= take;
                 }
             }
+        }
+        // Finish all recipe groups before their remainders. Stable order makes a second sort idempotent.
+        for (int i = 0, assigned = indices.size(); i < assigned; i++) {
+            int source = indices.get(i);
+            if (left[source] == 0) continue;
+            counts[indices.size()] = left[source];
+            indices.add(source);
+            left[source] = 0;
         }
         for (int i = 0; i < left.length; i++) {
             if (left[i] == 0) continue;
@@ -249,6 +264,11 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         return matchesPreview(current.plan, current.matching.values()) ? current.plan : null;
     }
 
+    static boolean machinePreviewReady(Plan plan) {
+        Window current = INSTANCE.window;
+        return plan != null && (plan.canPreview() || current != null && current.plan == plan && current.focusReady);
+    }
+
     static boolean matchesPreview(Plan plan, Iterable<List<Plan.Step>> matches) {
         if (plan == null || plan.focusedStep() == null) return false;
         // PlanSolver places the selected recipe first, even for shared inputs.
@@ -261,15 +281,16 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     private InputHints() {}
 
     void update(Minecraft mc, Plan plan, RecipeMachines catalog, MachineProbeClient probe) {
-        GuiContainer gui = (Settings.inputHints || Preparation.enabled) && plan.state == Plan.State.ACTIVE && mc.thePlayer != null
+        GuiContainer gui = (Settings.inputHints || Settings.inventoryHints || Settings.inventoryPreview
+                || Settings.machinePreview || Preparation.enabled) && plan.state == Plan.State.ACTIVE && mc.thePlayer != null
                 && mc.currentScreen instanceof GuiContainer && !(mc.currentScreen instanceof IGuiContainerOverlay)
                 ? (GuiContainer) mc.currentScreen : null;
         trackedPlan = gui == null ? Plan.NO_TREE : plan;
-        inventoryScreen = gui instanceof GuiInventory && Settings.hudEnabled
+        inventoryScreen = gui instanceof GuiInventory
                 && plan.focusedStep() != null ? gui : null;
         backgrounds.clear();
         backgroundScreen = null;
-        if (inventoryScreen != null && Settings.inputHints) {
+        if (inventoryScreen != null && Settings.inventoryHints) {
             backgroundScreen = inventoryScreen;
             order(mc.thePlayer.inventory.mainInventory, plan.focusedBatch, new int[27], null, backgrounds);
         }
@@ -306,6 +327,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         private boolean[] playerSlot = new boolean[0];
         private ItemStack cursor;
         private Plan plan;
+        private boolean focusReady;
         private int revision;
 
         Window(Container container, TileEntity tile) {
@@ -332,6 +354,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             }
             if (!matching.isEmpty() && !readSlots(player) && !changed) return;
             highlighted = Collections.emptyMap();
+            focusReady = false;
             if (matching.isEmpty()) return;
             // Some containers expose the hotbar or the bottom row first. Reserve sorted slots first.
             Map<Integer, ItemStack> carried = new java.util.TreeMap<>();
@@ -362,6 +385,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 allocation.allocate(snapshot, pos.equals(opened) ? null : opened, priority);
             });
             highlighted = allocation.hints;
+            focusReady = allocation.assigned(plan.focusedStep());
         }
 
         private void match(EntityPlayer player, RecipeMachines catalog, ChunkPosition pos) {
@@ -374,10 +398,11 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 block = player.worldObj.getBlock(pos.chunkPosX, pos.chunkPosY, pos.chunkPosZ);
                 catalyst = RecipeMachines.pick(block, player.worldObj, player, pos);
             }
-            List<Plan.Step> steps = Stream.concat(plan.steps.stream(), plan.blocked.stream()).filter(step -> {
-                RecipeMachines.Category category = catalog.get(step.handlerId);
-                return category != null && category.matches(block, catalyst);
-            }).collect(Collectors.toList());
+            java.util.Set<String> maps = MachineWindow.recipeMaps(player.worldObj.getTileEntity(
+                    pos.chunkPosX, pos.chunkPosY, pos.chunkPosZ));
+            List<Plan.Step> steps = Stream.concat(plan.steps.stream(), plan.blocked.stream())
+                    .filter(step -> catalog.matchesWindow(step.handlerId, maps, block, catalyst))
+                    .collect(Collectors.toList());
             if (!steps.isEmpty()) matching.put(pos, steps);
         }
 
@@ -471,7 +496,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
 
     @Override
     public void renderSlotOverlay(GuiContainer gui, Slot slot) {
-        if (!Settings.inputHints || gui != backgroundScreen || gui != gui.mc.currentScreen
+        if (!Settings.animatedFrame || gui != backgroundScreen || gui != gui.mc.currentScreen
                 || slot instanceof SlotCrafting || slot.getStack() == null) return;
         List<Integer> colors = backgrounds.colors(slot.getStack(), 0);
         if (!colors.isEmpty()) drawFrame(slot.xDisplayPosition - 1, slot.yDisplayPosition - 1, colors);
@@ -518,7 +543,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         if (!Preparation.enabled || gui != Minecraft.getMinecraft().currentScreen) return;
         PreparationClient.drawNotice(gui);
         Plan.Step focusedStep = trackedPlan.focusedStep();
-        if (focusedStep != null && !focusedStep.circuits.isEmpty()) {
+        if (Settings.circuitHints && focusedStep != null && !focusedStep.circuits.isEmpty()) {
             PreparationClient.drawCircuitHint(gui, focusedStep.circuitSuffix, focusedStep.circuits);
         }
     }
@@ -531,11 +556,11 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     @Override public void onMouseDragged(GuiContainer gui, int x, int y, int button, long time) {}
     @Override
     public void renderSlotUnderlay(GuiContainer gui, Slot slot) {
-        if (!Settings.inputHints || gui != gui.mc.currentScreen || slot instanceof SlotCrafting) return;
+        if (gui != gui.mc.currentScreen || slot instanceof SlotCrafting) return;
         ItemStack stack = slot.getStack();
         if (stack == null) return;
         // Paint only physical stacks reserved by the current machine allocation.
-        if (window != null && gui == screen) {
+        if (Settings.inputHints && window != null && gui == screen) {
             List<Hint> hints = window.currentHints(slot);
             if (hints != null) {
                 backgroundScreen = gui;
@@ -548,7 +573,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             int start = 16 * i / colors.size();
             int end = 16 * (i + 1) / colors.size();
             GuiDraw.drawRect(slot.xDisplayPosition + start, slot.yDisplayPosition, end - start, 16,
-                    0xAC000000 | (colors.get(i) & 0xFFFFFF));
+                    (Math.round(Settings.tintPercent * 2.55F) << 24) | (colors.get(i) & 0xFFFFFF));
         }
     }
 }

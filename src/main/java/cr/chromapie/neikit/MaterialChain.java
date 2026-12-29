@@ -56,11 +56,14 @@ public class MaterialChain extends RecipeChainMath {
         return ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList());
     }
 
-    // Single-material GT operations can run successively without changing the machine setup.
-    // Match the actual non-consumed stacks, including circuit metadata, molds and NBT.
+    static boolean machineRecipe(String handler) {
+        return handler != null && (handler.startsWith("gt.recipe.") || handler.startsWith("gtnl.recipe."));
+    }
+
+    // A grouped operation must use the same non-consumed tools, including circuit metadata and NBT.
     static boolean sameSetup(RecipeId first, List<BookmarkItem> left, RecipeId next, List<BookmarkItem> right) {
         String handler = first.getHandlerName();
-        if (handler == null || !handler.startsWith("gt.recipe.") || !handler.equals(next.getHandlerName())
+        if (!machineRecipe(handler) || !handler.equals(next.getHandlerName())
                 || left.size() != right.size() || !singleMaterial(left) || !singleMaterial(right)) return false;
         List<BookmarkItem> remaining = new ArrayList<>(right);
         for (BookmarkItem tool : left) {

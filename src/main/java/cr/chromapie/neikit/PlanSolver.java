@@ -89,51 +89,67 @@ final class PlanSolver extends RecipeChainMath {
 
     private RecipeId prioritize(List<Plan.Step> display, Map<RecipeId, Plan.Step> crafts,
             ItemStackAmount inventory, RecipeId extracted, List<Plan.Step> batch) {
-        if (inventory.isEmpty() || crafts.isEmpty()) return null;
-        Map<Plan.Step, RecipeId> recipes = new IdentityHashMap<>();
-        crafts.forEach((recipe, step) -> recipes.put(step, recipe));
+        if (crafts.isEmpty()) return null;
         CraftableMaterialPull.PhysicalStock carried =
                 new CraftableMaterialPull.PhysicalStock(inventory, ingredientsByRecipe);
-        Set<Plan.Step> craftable = new HashSet<>();
-        Plan.Step focus = crafts.get(extracted);
-        boolean pinned = focus != null && display.contains(focus);
-        if (!pinned) focus = null;
-        double best = 0;
-        for (Plan.Step step : display) {
-            RecipeId recipe = recipes.get(step);
-            if (recipe == null) continue;
-            CraftableMaterialPull.PhysicalStock.Match match = carried.match(recipe);
-            step.recipeId = recipe;
-            step.carriedReady = match.complete;
-            if (match.complete) craftable.add(step);
-            if (pinned || match.matched == 0) continue;
-            boolean complete = craftable.contains(step);
-            boolean bestComplete = craftable.contains(focus);
-            double score = match.score();
-            if (focus == null || (complete != bestComplete ? complete : score > best)) {
-                focus = step;
-                best = score;
+        Plan.Step pinned = crafts.get(extracted);
+        for (Map.Entry<RecipeId, Plan.Step> entry : crafts.entrySet()) {
+            Plan.Step step = entry.getValue();
+            step.recipeId = entry.getKey();
+            if (inventory.isEmpty()) continue;
+            CraftableMaterialPull.PhysicalStock.Match match = carried.match(step.recipeId);
+            step.matchScore = match.score();
+            step.missingInput = match.firstMissing;
+            step.missingAmount = match.missingAmount;
+            if (match.complete) {
+                step.carriedCrafts = step.status == Plan.Status.READY ? step.crafts
+                        : carried.carriedRounds(step.recipeId, step.crafts);
             }
         }
-        // Stable ties retain dependency order. Allocation and machine routing use the original list.
-        display.sort(java.util.Comparator.comparing(step -> !craftable.contains(step)));
-        if (focus == null) return null;
-        RecipeId first = recipes.get(focus);
-        batch.add(focus);
+
+        // Keep the physical allocation order untouched. Ties keep the original dependency order.
+        Plan.Step focus = null;
+        int bestRank = Integer.MAX_VALUE;
         for (Plan.Step step : display) {
-            if (step == focus || !craftable.contains(step)) continue;
-            RecipeId other = recipes.get(step);
-            if (MaterialChain.sameSetup(first, ingredientsByRecipe.getOrDefault(first, Collections.emptyList()),
-                    other, ingredientsByRecipe.getOrDefault(other, Collections.emptyList()))) batch.add(step);
+            if (step.recipeId == null || step.matchScore == 0 && step.carriedCrafts == 0) continue;
+            int priority = rank(step, pinned);
+            if (priority < bestRank || priority == bestRank && step.matchScore > focus.matchScore) {
+                focus = step;
+                bestRank = priority;
+            }
         }
-        // A pinned product may already have been loaded. Continue with the next ready sibling.
-        if (!focus.carriedReady && batch.size() > 1) {
-            batch.remove(0);
-            first = batch.get(0).recipeId;
+        if (focus == null) return null;
+        batch.add(focus);
+        if (Settings.batchMachines && focus.carriedCrafts > 0 && MaterialChain.machineRecipe(focus.handlerId)) {
+            carried.reserve(focus.recipeId, focus.carriedCrafts);
+            for (Plan.Step step : display) {
+                if (step == focus || step.carriedCrafts == 0 || !compatible(focus, step)) continue;
+                // Two individually possible products must not spend the same carried stack.
+                if (!carried.match(step.recipeId).complete) continue;
+                step.carriedCrafts = carried.carriedRounds(step.recipeId, step.crafts);
+                carried.reserve(step.recipeId, step.carriedCrafts);
+                batch.add(step);
+            }
         }
         display.removeAll(batch);
+        display.sort(java.util.Comparator.comparingInt(step -> step.carriedCrafts > 0 ? 0
+                : step.status == Plan.Status.STAGED ? 1 : 2));
         display.addAll(0, batch);
-        return first;
+        return focus.recipeId;
+    }
+
+    private int rank(Plan.Step step, Plan.Step pinned) {
+        if (step.carriedCrafts > 0) {
+            if (step == pinned) return 0;
+            if (Settings.batchMachines && pinned != null && compatible(pinned, step)) return 1;
+            return 2;
+        }
+        return step == pinned ? 3 : 4;
+    }
+
+    private boolean compatible(Plan.Step first, Plan.Step other) {
+        return MaterialChain.sameSetup(first.recipeId, ingredientsByRecipe.getOrDefault(first.recipeId, Collections.emptyList()),
+                other.recipeId, ingredientsByRecipe.getOrDefault(other.recipeId, Collections.emptyList()));
     }
 
     private void addStock(ItemStackAmount stock, int source) {
@@ -272,31 +288,29 @@ final class PlanSolver extends RecipeChainMath {
                     : demands.stream().anyMatch(input -> input.staged > 0) ? Plan.Status.STAGED : Plan.Status.READY;
             String handlerId = recipe.getHandlerName();
             crafts.put(recipe, new Plan.Step(status, times, handlerId, RecipeMachines.title(handlerId),
-                    circuits(recipe), reusableItems(recipe), products, demands, orderedInputs(recipe), sortInputs(recipe, times), Plan.recipeColor(recipe)));
+                    circuits(recipe), reusableItems(recipe), products, demands, orderedInputs(recipe), sortInputs(recipe), Plan.recipeColor(recipe)));
         });
         return crafts;
     }
 
-    private List<List<ItemStack>> sortInputs(RecipeId recipe, long crafts) {
+    private List<List<ItemStack>> sortInputs(RecipeId recipe) {
         List<List<ItemStack>> inputs = new ArrayList<>();
         for (MachineReadiness.OrderedInput input : orderedInputs(recipe)) {
-            if (input.item != null) inputs.add(sortVariants(input.alternatives, input.perCraft, crafts));
+            if (input.item != null) inputs.add(sortVariants(input.alternatives, input.perCraft));
         }
         if (inputs.isEmpty()) {
             for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-                inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor), crafts));
+                inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor)));
             }
         }
         return inputs;
     }
 
-    private static List<ItemStack> sortVariants(Iterable<ItemStack> variants, long perCraft, long crafts) {
-        long amount = perCraft <= 0 ? 1 : perCraft > Integer.MAX_VALUE / Math.max(1, crafts)
-                ? Integer.MAX_VALUE : perCraft * crafts;
+    private static List<ItemStack> sortVariants(Iterable<ItemStack> variants, long amount) {
         List<ItemStack> copies = new ArrayList<>();
         for (ItemStack variant : variants) {
             ItemStack stack = variant.copy();
-            stack.stackSize = (int) Math.max(1, Math.min(Integer.MAX_VALUE, amount));
+            stack.stackSize = (int) Math.max(0, Math.min(Integer.MAX_VALUE, amount));
             copies.add(stack);
         }
         return copies;

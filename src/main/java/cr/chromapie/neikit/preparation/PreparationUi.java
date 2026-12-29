@@ -217,7 +217,9 @@ final class PreparationUi implements IGuiHolder<GuiData> {
             }
             button.overlay((context, x, y, width, height, theme) ->
                     labels[mode().ordinal()].draw(context, x, y, width, height, theme));
-            button.tooltipDynamic(tooltip -> tooltip.addLine(tooltips[mode().ordinal()]));
+            button.tooltipDynamic(tooltip -> tooltip.addLine(mode() == Transfer.TAKE
+                    && !cr.chromapie.neikit.CraftableMaterialPull.groupingEnabled()
+                    ? IKey.lang(KEY + "transfer.single") : tooltips[mode().ordinal()]));
             button.tooltip().setAutoUpdate(true);
             button.onMousePressed(mouse -> {
                 if (mouse != 0 || mode() != Transfer.TAKE) return false;

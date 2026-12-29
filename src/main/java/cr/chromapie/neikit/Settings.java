@@ -28,6 +28,7 @@ final class Settings {
 
     private static final String HUD = "hud";
     private static final String LAN = "lan";
+    static final String PREVIEWS = "previews";
     static final String MACHINES = "machines";
     static final String RECIPE_TABS = "recipetabs";
     static final String PREPARATION = "preparation";
@@ -45,6 +46,20 @@ final class Settings {
 
     static Configuration file;
     static boolean hudEnabled;
+    static boolean statusLabels = true;
+    static boolean nextInput = true;
+    static boolean hudPreview = true;
+    static boolean inventoryPreview = true;
+    static boolean machinePreview = true;
+    static boolean rotateBatch = true;
+    static int rotationSeconds = 4;
+    static boolean batchMachines = true;
+    static boolean preferCarried = true;
+    static boolean splitStacks = true;
+    static boolean inventoryHints = true;
+    static boolean animatedFrame = true;
+    static int tintPercent = 67;
+    static boolean circuitHints = true;
     static Corner corner;
     static int offsetX;
     static int offsetY;
@@ -85,17 +100,41 @@ final class Settings {
     private static void configureCategories() {
         file.getCategory(HUD).setLanguageKey(KEY + HUD)
                 .setPropertyOrder(Arrays.asList("enabled", "corner", "offsetX", "offsetY", "maxRows", "maxWidth",
-                        "showReusableItems"));
+                        "showReusableItems", "statusLabels", "nextInput"));
+        file.getCategory(PREVIEWS).setLanguageKey(KEY + PREVIEWS)
+                .setPropertyOrder(Arrays.asList("hudPreview", "inventoryPreview", "machinePreview", "rotateBatch", "rotationSeconds"));
         file.getCategory(LAN).setLanguageKey(KEY + LAN).setPropertyOrder(Arrays.asList("enabled", "port"));
         if (file.hasKey(MACHINES, "manualAssign")) file.getCategory(MACHINES).remove("manualAssign");
         file.getCategory(MACHINES).setLanguageKey(KEY + MACHINES)
-                .setPropertyOrder(Arrays.asList("enabled", "inputHints", "radius", "scale", "outline", HIDDEN_CATEGORIES));
+                .setPropertyOrder(Arrays.asList("enabled", "radius", "scale", "outline", HIDDEN_CATEGORIES,
+                        "inputHints", "inventoryHints", "animatedFrame", "tintPercent", "circuitHints"));
         file.getCategory(RECIPE_TABS).setLanguageKey(KEY + RECIPE_TABS)
                 .setPropertyOrder(Arrays.asList(TAB_ORDER, TAB_TAIL, TAB_HIDDEN));
-        file.getCategory(PREPARATION).setLanguageKey(KEY + PREPARATION);
+        file.getCategory(PREPARATION).setLanguageKey(KEY + PREPARATION)
+                .setPropertyOrder(Arrays.asList(PULL_PRIORITY, "batchMachines", "preferCarried", "splitStacks"));
+    }
+
+    private static boolean option(String category, String name, String description) {
+        return file.getBoolean(name, category, true, description, KEY + category + "." + name);
     }
 
     static void sync() {
+        nextInput = option(HUD, "nextInput", "Show the first missing ingredient for one craft.");
+        statusLabels = option(HUD, "statusLabels", "Show status badges and side bars on tracker rows.");
+        hudPreview = option(PREVIEWS, "hudPreview", "Show a detailed recipe in the tracker.");
+        inventoryPreview = option(PREVIEWS, "inventoryPreview", "Show complete recipes beside the player inventory.");
+        machinePreview = option(PREVIEWS, "machinePreview", "Replace bookmarks at matching machines with a recipe.");
+        rotateBatch = option(PREVIEWS, "rotateBatch", "Cycle through compatible products. Hover to pause.");
+        rotationSeconds = file.getInt("rotationSeconds", PREVIEWS, 4, 2, 30,
+                "Seconds per recipe.", KEY + "previews.rotationSeconds");
+        batchMachines = option(PREPARATION, "batchMachines", "Group compatible single-input GregTech recipes.");
+        preferCarried = option(PREPARATION, "preferCarried", "Prefer recipes matching items already carried.");
+        splitStacks = option(PREPARATION, "splitStacks", "Split the exact load when sorting. Requires free slots.");
+        inventoryHints = option(MACHINES, "inventoryHints", "Highlight required items in the player inventory.");
+        animatedFrame = option(MACHINES, "animatedFrame", "Draw moving outlines around highlighted items.");
+        tintPercent = file.getInt("tintPercent", MACHINES, 67, 0, 100, "Slot background opacity in percent.",
+                KEY + "machines.tintPercent");
+        circuitHints = option(MACHINES, "circuitHints", "Show the required programmed circuit setting.");
         hudEnabled = file.getBoolean("enabled", HUD, true, "Show the live crafting plan in game.", KEY + "hud.enabled");
         Property position = file.get(HUD, "corner", Corner.TOP_LEFT.name(), "Corner of the scaled HUD.", CORNERS);
         position.setLanguageKey(KEY + "hud.corner");

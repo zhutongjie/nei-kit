@@ -1,5 +1,6 @@
 package cr.chromapie.neikit.preparation;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -7,6 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import cpw.mods.fml.relauncher.ReflectionHelper;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.PacketBuffer;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.init.Blocks;
@@ -58,6 +62,23 @@ public final class PreparationLayoutChecks {
                 "The server can extract barrel storage slots");
         check(!storage.test(new Slot(new InventoryPlayer(null), 0, 0, 0)),
                 "Barrel pulls never extract player slots");
+    }
+
+    public static boolean sortBackpack(ItemStack[] inventory, java.util.List<Integer> order, int[] counts) {
+        PacketBuffer buffer = new PacketBuffer(Unpooled.buffer());
+        try {
+            new PreparationNetwork.SortInventory(0, order, counts, inventory).encode(buffer);
+            PreparationNetwork.SortInventory received = new PreparationNetwork.SortInventory();
+            received.decode(buffer);
+            return !buffer.isReadable() && StockMoves.reorder(inventory,
+                    ReflectionHelper.getPrivateValue(PreparationNetwork.SortInventory.class, received, "order"),
+                    ReflectionHelper.getPrivateValue(PreparationNetwork.SortInventory.class, received, "expected"),
+                    ReflectionHelper.getPrivateValue(PreparationNetwork.SortInventory.class, received, "counts"));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            buffer.release();
+        }
     }
 
     public static void run() {

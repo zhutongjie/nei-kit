@@ -36,10 +36,11 @@ public final class ConfigGuiFactory implements IModGuiFactory {
     public static final class Screen extends GuiConfig {
         public Screen(GuiScreen parent) {
             super(parent, Arrays.asList(new ConfigElement<>(Settings.file.getCategory("hud")),
-                    new ConfigElement<>(Settings.file.getCategory("lan")),
+                    new ConfigElement<>(Settings.file.getCategory(Settings.PREVIEWS)),
+                    new ConfigElement<>(Settings.file.getCategory(Settings.PREPARATION)),
                     new ConfigElement<>(Settings.file.getCategory(Settings.MACHINES)),
                     recipeTabs(),
-                    new ConfigElement<>(Settings.file.getCategory(Settings.PREPARATION))), NeiKit.MOD_ID, false, false, "NEI Kit");
+                    new ConfigElement<>(Settings.file.getCategory("lan"))), NeiKit.MOD_ID, false, false, "NEI Kit");
         }
 
         private static ConfigElement<?> recipeTabs() {

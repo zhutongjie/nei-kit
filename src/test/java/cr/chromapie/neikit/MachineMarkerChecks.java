@@ -120,7 +120,12 @@ public final class MachineMarkerChecks {
         checkCraftingCompletion();
         checkCraftableMaterialPull();
         checkRecipeBatches();
+        check(WholeRounds.best(Long.MAX_VALUE, n -> n <= 140 ? n : null) == 140,
+                "Round selection terminates at the long limit");
+        check(WholeRounds.best(9, n -> null) == null, "No feasible whole round returns no reservation");
+        checkKilnSorting();
         checkMachineBatches();
+        checkSteamManufacturer();
         checkInventoryOrder();
         checkFluidPull();
         checkStagedReadiness();
@@ -168,6 +173,8 @@ public final class MachineMarkerChecks {
         Map<String, String> translations = ReflectionHelper.getPrivateValue(Locale.class, locale, "field_135032_a");
         translations.put("item.iron_ingot.name", "Iron Ingot");
         translations.put("gt.recipe.macerator", "Macerator");
+        translations.put("gtnl.recipe.primitive_brick_kiln", "Primitive brick kiln");
+        translations.put("gtnl.recipe.steam_manufacturer", "Steam manufacturer");
         translations.put("item.gold_ingot.name", "Gold Ingot");
         ItemStack result = new ItemStack(Items.iron_ingot);
         ItemStack ingredient = new ItemStack(Items.gold_ingot);
@@ -253,16 +260,85 @@ public final class MachineMarkerChecks {
         inventory[12] = new ItemStack(Items.iron_ingot, 10);
         int[] counts = new int[27];
         order = InputHints.order(inventory, Collections.singletonList(recipe), counts);
-        check(order.size() == 27 && order.subList(0, 4).equals(Arrays.asList(3, 2, 0, 3))
-                && counts[0] == 1 && counts[3] == 9, "One craft uses one ingot and leaves nine behind");
+        check(order.size() == 27 && order.subList(0, 4).equals(Arrays.asList(3, 2, 3, 0))
+                && counts[0] == 1 && counts[2] == 9, "One craft uses one ingot and leaves nine behind");
+        Settings.splitStacks = false;
+        InputHints.order(inventory, Collections.singletonList(recipe), counts);
+        check(counts[0] == 10, "Disabling splits leaves complete stacks in recipe order");
+        Settings.splitStacks = true;
         inventory[11] = new ItemStack(Items.gold_ingot, 2);
         order = InputHints.order(inventory, Arrays.asList(recipe, recipe), new int[27]);
-        check(order.subList(0, 6).equals(Arrays.asList(3, 2, 3, 2, 0, 3)),
+        check(order.subList(0, 6).equals(Arrays.asList(3, 2, 3, 2, 3, 0)),
                 "Each recipe receives a distinct group before the remainder");
         for (int i = 9; i < 36; i++) if (inventory[i] == null) inventory[i] = new ItemStack(Items.apple);
         order = InputHints.order(inventory, Collections.singletonList(recipe), counts);
         check(order.size() == 27 && counts[0] == 10 && counts[1] == 2,
                 "A full backpack keeps whole stacks when there is no space to split");
+    }
+
+    private static void checkKilnSorting() {
+        List<BookmarkItem> tree = new ArrayList<>();
+        String kiln = "gtnl.recipe.primitive_brick_kiln";
+        addPullRecipe(tree, kiln, new ItemStack(Items.diamond, 16), 1,
+                new ItemStack(Items.dye, 8, 1), new ItemStack(Items.dye, 8, 2), new ItemStack(Items.dye, 8, 3));
+        addPullRecipe(tree, kiln, new ItemStack(Items.stick), 1, new ItemStack(Items.emerald));
+        PlanSolver solver = new PlanSolver(tree, Collections.emptySet());
+        ItemStack[] inventory = new ItemStack[36];
+        inventory[9] = new ItemStack(Items.dye, 24, 1);
+        inventory[10] = new ItemStack(Items.dye, 8, 2);
+        inventory[11] = new ItemStack(Items.dye, 8, 3);
+        for (int i = 12; i < 29; i++) inventory[i] = new ItemStack(Items.apple);
+        Plan plan = solver.calculate(ItemStackAmount.of(Arrays.asList(inventory)), new ItemStackAmount());
+        int[] counts = new int[27];
+        List<Integer> order = InputHints.order(inventory, plan.focusedBatch, counts);
+        check(PreparationLayoutChecks.sortBackpack(inventory, order, counts), "Server accepts the kiln split");
+        check(inventory[9].stackSize == 8 && inventory[10].stackSize == 8 && inventory[11].stackSize == 8
+                && inventory[12].stackSize == 16 && inventory[12].getItemDamage() == 1,
+                "Kiln sorts 24+8+8 into 8+8+8 followed by 16 surplus");
+        InputHints.Backgrounds colors = new InputHints.Backgrounds();
+        int[] again = new int[27];
+        List<Integer> repeat = InputHints.order(inventory, plan.focusedBatch, again, null, colors);
+        check(!colors.colors(inventory[9], 0).isEmpty() && !colors.colors(inventory[10], 0).isEmpty()
+                && !colors.colors(inventory[11], 0).isEmpty() && colors.colors(inventory[12], 0).isEmpty(),
+                "Only three kiln stacks receive background and border");
+        check(PreparationLayoutChecks.sortBackpack(inventory, repeat, again) && inventory[12].stackSize == 16
+                && inventory[9].stackSize == 8, "Repeating the kiln sort keeps the split stable");
+        inventory[9] = new ItemStack(Items.apple);
+        inventory[12] = new ItemStack(Items.dye, 24, 1);
+        order = InputHints.order(inventory, plan.focusedBatch, counts);
+        check(PreparationLayoutChecks.sortBackpack(inventory, order, counts)
+                && inventory[9].getItemDamage() == 1 && inventory[10].getItemDamage() == 2
+                && inventory[11].getItemDamage() == 3 && inventory[12].stackSize == 16
+                && inventory[13].getItem() == Items.apple, "Kiln surplus follows the batch even from unsorted slots");
+    }
+
+    private static void checkSteamManufacturer() {
+        String steam = "gtnl.recipe.steam_manufacturer";
+        RecipeMachines machines = new RecipeMachines();
+        Set<String> maps = new java.util.HashSet<>(Arrays.asList(steam, "gt.recipe.assembler"));
+        check(machines.matchesWindow(steam, maps, null, null)
+                && machines.matchesWindow("gt.recipe.assembler", maps, null, null)
+                && !machines.matchesWindow("gt.recipe.macerator", maps, null, null),
+                "An add-on controller can expose both recipe maps without an NEI catalyst");
+        List<BookmarkItem> tree = new ArrayList<>();
+        ItemStack circuit = new ItemStack(Items.dye, 0, 24);
+        addPullRecipe(tree, steam, new ItemStack(Items.paper), 25, new ItemStack(Items.iron_ingot, 4), circuit);
+        addPullRecipe(tree, steam, new ItemStack(Items.stick), 1, new ItemStack(Items.gold_ingot), circuit);
+        ItemStack stack = new ItemStack(Items.iron_ingot, 10);
+        Plan plan = new PlanSolver(tree, Collections.emptySet()).calculate(
+                ItemStackAmount.of(Collections.singletonList(stack)), new ItemStackAmount());
+        check(plan.canPreview() && "2/25".equals(plan.focusedStep().roundLabel())
+                && "partial".equals(HudOverlay.statusKey(plan.focusedStep())),
+                "The steam manufacturer reports two available crafts and a virtual circuit");
+        MachineSnapshot.Port bus = orderedPort(LEFT, MachineSnapshot.ITEM, 0, Collections.emptyList(), Collections.emptyList());
+        InputAllocation loading = new InputAllocation(Collections.singletonList(stack), null);
+        loading.allocate(machine(bus), LEFT, plan.focusedBatch);
+        check(loading.hints.get(stack).get(0).amount == 8, "A steam bus marks only eight of ten items for two crafts");
+        InputAllocation toppedUp = new InputAllocation(Collections.singletonList(stack), null);
+        toppedUp.allocate(machine(bus).withOpenItems(LEFT, Collections.singletonList(new ItemStack(Items.iron_ingot, 3))),
+                LEFT, plan.focusedBatch);
+        check(toppedUp.hints.get(stack).get(0).amount == 9,
+                "Three items already in the steam bus allow three rounds with nine more");
     }
 
     private static void checkMachineBatches() {
@@ -282,6 +358,11 @@ public final class MachineMarkerChecks {
                 new ItemStackAmount(), stock, MachineFluids.EMPTY, null, inventory);
         check(result.size() == 2 && result.getOrDefault(iron, 0) == 3 && result.getOrDefault(gold, 0) == 4,
                 "One bender pull includes both circuit 1 products, excluding circuit 2 and wiremill");
+        Settings.batchMachines = false;
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                new ItemStackAmount(), stock, MachineFluids.EMPTY, bender, inventory);
+        check(result.size() == 1, "Disabling machine batching limits the transfer to a single recipe");
+        Settings.batchMachines = true;
         Arrays.fill(inventory, new ItemStack(Items.apple, 64));
         inventory[9] = null;
         result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
@@ -337,9 +418,18 @@ public final class MachineMarkerChecks {
         addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.diamond), 4,
                 new ItemStack(Items.iron_ingot, 3));
         addPullRecipe(chain, "gt.recipe.macerator", new ItemStack(Items.paper), 2, new ItemStack(Items.coal));
-        plan = new PlanSolver(chain, Collections.emptySet()).calculate(carried, new ItemStackAmount());
+        plan = new PlanSolver(chain, Collections.emptySet()).calculate(ItemStackAmount.of(Arrays.asList(inventory)),
+                new ItemStackAmount());
         InputHints.order(inventory, plan.focusedBatch, counts);
-        check(counts[0] == 10, "The plan needs twelve ingots so all ten available ingots belong to it");
+        check(counts[0] == 9 && counts[1] == 1 && "3/4".equals(plan.focusedStep().roundLabel()),
+                "Ten ingots cover three complete rounds of three, with one spare");
+        chain.clear();
+        addPullRecipe(chain, "press", new ItemStack(Items.diamond), 3, new ItemStack(Items.iron_ingot));
+        addPullRecipe(chain, "mixer", new ItemStack(Items.diamond), 2, new ItemStack(Items.iron_ingot, 2));
+        inventory[9] = new ItemStack(Items.iron_ingot, 4);
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(chain, Collections.emptySet()),
+                ItemStackAmount.of(Arrays.asList(inventory)), stock, MachineFluids.EMPTY, null, inventory);
+        check(result.getOrDefault(iron, 0) == 3, "Two same-output routes share carried stock exactly once");
     }
 
     private static void checkRecipeBatches() {
@@ -600,11 +690,16 @@ public final class MachineMarkerChecks {
         Plan plan = solver.calculate(carried, empty, picked);
         check(picked.equals(plan.preview) && plan.displaySteps.get(0) == diamondStep(plan),
                 "An extraction focuses the exact recipe even when two recipes share an input");
-        check(plan.canPreview() && plan.focusedStep().carriedReady, "Complete carried ingredients allow animation");
+        check(plan.canPreview() && plan.focusedStep().carriedCrafts > 0, "Complete carried ingredients allow animation");
         ItemStackAmount onlyIron = ItemStackAmount.of(Collections.singletonList(iron));
         Plan incomplete = solver.calculate(onlyIron, empty, picked);
-        check(!incomplete.canPreview() && incomplete.focusedStep() != null,
-                "An incomplete pinned recipe remains tracked without animation");
+        check(incomplete.canPreview() && other.equals(incomplete.preview),
+                "A stale pin cannot hide a recipe that can be crafted now");
+        Plan missing = solver.calculate(ItemStackAmount.of(Collections.singletonList(new ItemStack(Items.gold_ingot))),
+                empty, picked);
+        check(!missing.canPreview() && missing.focusedStep().missingInput.getItem() == Items.iron_ingot
+                && missing.focusedStep().missingAmount == 1,
+                "The closest incomplete recipe reports the ingredient needed for one craft without animation");
         check(plan.focusedStep() == diamondStep(plan), "Tracker and machine markers share the exact selected step");
         check(solver.calculate(carried, empty, other).focusedStep().items.get(0).icon.getItem() == Items.stick,
                 "Changing focus switches steps even for the same machine type");
@@ -828,9 +923,19 @@ public final class MachineMarkerChecks {
         check(Settings.recipeTabs.order.equals(Collections.singletonList("b")) && Settings.recipeTabs.isHidden("a")
                 && Settings.recipeTabs.tail.isEmpty(), "Older tab settings load with the native tail order");
         check(Settings.showReusableItems, "Reusable items are visible by default");
+        check(Settings.rotationSeconds == 4 && Settings.splitStacks && Settings.batchMachines && Settings.nextInput
+                && Settings.inventoryPreview && Settings.machinePreview && Settings.tintPercent == 67,
+                "Existing configs gain independent controls with compatible defaults");
         Settings.storeRecipeTabs(rules);
         Settings.sync();
         Settings.reload();
+        Settings.file.getCategory(Settings.PREVIEWS).get("rotationSeconds").set(7);
+        Settings.file.getCategory(Settings.PREVIEWS).get("machinePreview").set(false);
+        Settings.file.getCategory(Settings.PREPARATION).get("splitStacks").set(false);
+        Settings.sync();
+        Settings.reload();
+        check(!Settings.splitStacks && !Settings.machinePreview && Settings.inventoryPreview && Settings.rotationSeconds == 7,
+                "Changing preview and sorting options persists independently");
         check(Settings.recipeTabs.sameAs(rules), "The tab lists and visibility survive a configuration reload");
     }
 
@@ -878,7 +983,8 @@ public final class MachineMarkerChecks {
         gold.stackSize = 2;
         InputAllocation shortCircuit = new InputAllocation(inventory, null);
         shortCircuit.allocate(machine, LEFT, Collections.singletonList(paidStep));
-        check(shortCircuit.hints.isEmpty(), "One consumed circuit cannot cover two crafts");
+        check(shortCircuit.hints.get(setting).get(0).amount == 1 && shortCircuit.hints.get(gold).get(0).amount == 1,
+                "One consumed circuit limits the suggested batch to one complete craft");
         setting.stackSize = 2;
         InputAllocation complete = new InputAllocation(inventory, null, Collections.singletonList(setting));
         complete.allocate(machine, LEFT, Collections.singletonList(paidStep));
@@ -905,6 +1011,11 @@ public final class MachineMarkerChecks {
         InputAllocation missing = new InputAllocation(held, null);
         missing.allocate(empty, LEFT, steps);
         check(recipe.status == Plan.Status.STAGED && missing.hints.isEmpty(), "Staged gold cannot enable the iron slots");
+        ItemStack few = new ItemStack(Items.iron_ingot, 5);
+        InputAllocation one = new InputAllocation(Arrays.asList(few, gold), null);
+        one.allocate(empty, LEFT, steps);
+        check(one.hints.get(few).get(0).amount == 3 && one.hints.get(gold).get(0).amount == 1,
+                "The machine offers a complete round even when the rest of the plan is short");
         InputAllocation lifted = new InputAllocation(held, gold);
         lifted.allocate(empty, LEFT, steps);
         check(lifted.hints.size() == 1 && lifted.hints.get(iron).get(0).amount == 6
