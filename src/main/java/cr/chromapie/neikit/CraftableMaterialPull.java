@@ -262,7 +262,7 @@ public final class CraftableMaterialPull {
     }
 
     static final class PhysicalStock extends MaterialChain {
-        private Reservation reserved = new Reservation(Collections.emptyMap(), Collections.emptyList(), Collections.emptyList());
+        private Reservation reserved = new Reservation(0, Collections.emptyMap(), Collections.emptyList(), Collections.emptyList());
         private boolean missing;
 
         PhysicalStock(MaterialChain chain) {
@@ -300,7 +300,7 @@ public final class CraftableMaterialPull {
             Match result = new Match();
             evaluating = result;
             try {
-                result.complete = !inputs(recipe).isEmpty() && tryReserve(recipe, 1) != null;
+                result.complete = !inputs(recipe).isEmpty() && canReserve(recipe, 1);
                 return result;
             } finally {
                 evaluating = null;
@@ -328,18 +328,27 @@ public final class CraftableMaterialPull {
             return true;
         }
 
-        void reserve(RecipeId recipe, long crafts) {
+        long reserve(RecipeId recipe, long crafts) {
             Reservation best = WholeRounds.best(crafts, count -> tryReserve(recipe, count));
-            if (best != null) reserved = best;
+            if (best == null) return 0;
+            reserved = best;
+            return best.rounds;
         }
 
         long carriedRounds(RecipeId recipe, long limit) {
             // The one-round match has already succeeded.
             if (limit <= 1) return limit;
-            return WholeRounds.best(limit, n -> n == 1 || tryReserve(recipe, n) != null ? n : null);
+            return WholeRounds.best(limit, n -> n == 1 || canReserve(recipe, n) ? n : null);
         }
 
         private Reservation tryReserve(RecipeId recipe, long crafts) {
+            if (!canReserve(recipe, crafts)) return null;
+            return new Reservation(crafts, new HashMap<>(requiredAmount), new ArrayList<>(containerItemsInventory),
+                    new ArrayList<>(reservedFluids));
+        }
+
+        // Scoring and counting rounds do not commit anything, so they need no stock snapshot.
+        private boolean canReserve(RecipeId recipe, long crafts) {
             requiredAmount.clear();
             requiredAmount.putAll(reserved.amounts);
             containerItemsInventory.clear();
@@ -350,8 +359,7 @@ public final class CraftableMaterialPull {
             reservedFluids.addAll(reserved.fluids);
             missing = false;
             prepareIngredients(recipe, crafts, Collections.emptyList());
-            return missing ? null : new Reservation(new HashMap<>(requiredAmount), new ArrayList<>(containerItemsInventory),
-                    new ArrayList<>(reservedFluids));
+            return !missing;
         }
 
         @Override
@@ -389,11 +397,14 @@ public final class CraftableMaterialPull {
     }
 
     private static final class Reservation {
+        final long rounds;
         final Map<BookmarkItem, Long> amounts;
         final List<ItemStack> tools;
         final List<MachineFluids.Withdrawal> fluids;
 
-        Reservation(Map<BookmarkItem, Long> amounts, List<ItemStack> tools, List<MachineFluids.Withdrawal> fluids) {
+        Reservation(long rounds, Map<BookmarkItem, Long> amounts, List<ItemStack> tools,
+                List<MachineFluids.Withdrawal> fluids) {
+            this.rounds = rounds;
             this.amounts = amounts;
             this.tools = tools;
             this.fluids = fluids;

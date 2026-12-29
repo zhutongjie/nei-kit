@@ -30,7 +30,7 @@ public class MaterialChain extends RecipeChainMath {
     protected BookmarkItem current;
 
     public MaterialChain(List<BookmarkItem> chain, Set<RecipeId> collapsed) {
-        super(chain, collapsed);
+        super(ChainRecipe.snapshot(chain), collapsed);
         for (BookmarkItem input : recipeIngredients) {
             if (!input.emptyFactor() && StackInfo.isFluidDisplayItem(input.itemStack)) {
                 fluidHandlers.add(input.recipeId.getHandlerName());
@@ -65,6 +65,12 @@ public class MaterialChain extends RecipeChainMath {
         String handler = first.getHandlerName();
         if (!machineRecipe(handler) || !handler.equals(next.getHandlerName())
                 || left.size() != right.size() || !singleMaterial(left) || !singleMaterial(right)) return false;
+        if (left.size() == 1) return true;
+        if (left.size() == 2) {
+            BookmarkItem a = left.get(left.get(0).emptyFactor() ? 0 : 1);
+            BookmarkItem b = right.get(right.get(0).emptyFactor() ? 0 : 1);
+            return StackInfo.equalItemAndNBT(a.itemStack, b.itemStack, true);
+        }
         List<BookmarkItem> remaining = new ArrayList<>(right);
         for (BookmarkItem tool : left) {
             if (!tool.emptyFactor()) continue;
@@ -88,8 +94,11 @@ public class MaterialChain extends RecipeChainMath {
             if (StackInfo.isFluidDisplayItem(input.itemStack)) return false;
             if (!input.emptyFactor()) {
                 materials++;
-            } else if (input.permutations.values().stream()
-                    .anyMatch(stack -> !StackInfo.equalItemAndNBT(input.itemStack, stack, true))) return false;
+            } else {
+                for (ItemStack variant : input.permutations.values()) {
+                    if (!StackInfo.equalItemAndNBT(input.itemStack, variant, true)) return false;
+                }
+            }
         }
         return materials == 1;
     }
@@ -106,7 +115,8 @@ public class MaterialChain extends RecipeChainMath {
 
     private void addStock(ItemStack stack, int group) {
         if (stack == null || stack.stackSize <= 0 || StackInfo.isFluidDisplayItem(stack)) return;
-        initialItems.add(StackInfo.isFluidContainer(stack) ? new StoredItem(group, stack) : BookmarkItem.of(group, stack));
+        initialItems.add(StackInfo.isFluidContainer(stack) ? new StoredItem(group, stack)
+                : new ChainRecipe.Entry(BookmarkItem.of(group, stack)));
     }
 
     public static boolean acceptsContainer(BookmarkItem input, ItemStack stack) {

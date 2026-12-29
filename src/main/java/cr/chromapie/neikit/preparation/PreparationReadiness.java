@@ -143,12 +143,14 @@ final class PreparationReadiness {
     static final class Step {
         final RecipeId recipe;
         final ItemStack result;
+        private final int background;
         private final Map<String, Step> producers = new HashMap<>();
         private final Map<String, Long> shortages = new HashMap<>();
         private boolean shortOfMaterials;
 
         Step(RecipeId recipe, ItemStack output) {
             this.recipe = recipe;
+            background = 0x90000000 | (cr.chromapie.neikit.Plan.recipeColor(recipe) & 0xFFFFFF);
             ItemStack primary = recipe.getResult();
             result = StockMoves.copyWithCount(primary == null ? output : primary, 1);
         }
@@ -177,7 +179,7 @@ final class PreparationReadiness {
         }
 
         int background() {
-            return 0x90000000 | (cr.chromapie.neikit.Plan.recipeColor(recipe) & 0xFFFFFF);
+            return background;
         }
 
         int color(String variant) {

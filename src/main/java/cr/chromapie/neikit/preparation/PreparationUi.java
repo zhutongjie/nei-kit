@@ -305,6 +305,8 @@ final class PreparationUi implements IGuiHolder<GuiData> {
         private PreparationLayout.Cell[] visiblePage;
         private Map<Integer, Map<RecipeId, Long>> fluidUses;
         private long revision = -1;
+        private long displayedRevision = -1;
+        private boolean displayChanged;
         private int page;
         private String machine;
         private List<String> machines = Collections.singletonList(null);
@@ -383,12 +385,16 @@ final class PreparationUi implements IGuiHolder<GuiData> {
                         PreparationClient.takenIngredients(), fluidUses, machine);
                 page = Math.min(page, pages.size() - 1);
             }
-            showPage(pages.get(page));
+            if (visiblePage != pages.get(page) || displayedRevision != stock.revision || displayChanged) {
+                showPage(pages.get(page));
+            }
         }
 
         @SideOnly(Side.CLIENT)
         private void showPage(PreparationLayout.Cell[] next) {
             visiblePage = next;
+            displayedRevision = stock.revision;
+            displayChanged = false;
             for (int i = 0; i < slots.length; i++) {
                 PreparationLayout.Cell cell = next[i];
                 slots[i].setEnabled(cell != null);
@@ -470,6 +476,7 @@ final class PreparationUi implements IGuiHolder<GuiData> {
         private void credit(List<BookmarkItem> recipeDefinition, PreparationLayout.Cell cell, int count) {
             if (count <= 0) return;
             PreparationLayout.taken(pages, cell, count);
+            displayChanged = true;
             if (cell.fluidUse == 0 || cell.stack.getMaxStackSize() > 1) {
                 PreparationClient.noteTaken(recipeDefinition, cell.recipe, cell.stack, count);
             }

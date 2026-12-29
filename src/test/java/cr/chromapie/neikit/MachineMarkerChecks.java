@@ -118,6 +118,9 @@ public final class MachineMarkerChecks {
         checkPacket();
         checkSilhouettes();
         checkCraftingCompletion();
+        if (Boolean.parseBoolean(System.getenv("NEIKIT_BENCHMARK"))) {
+            RecipeBenchmark.run(translationsForTests());
+        }
         checkCraftableMaterialPull();
         checkRecipeBatches();
         check(WholeRounds.best(Long.MAX_VALUE, n -> n <= 140 ? n : null) == 140,
@@ -129,6 +132,8 @@ public final class MachineMarkerChecks {
         checkSteamManufacturer();
         checkInventoryOrder();
         checkFluidPull();
+        checkChainSnapshots();
+        checkBackgroundRefresh();
         checkStagedReadiness();
         checkInventoryDisplay();
         checkQuantityMatch();
@@ -246,6 +251,73 @@ public final class MachineMarkerChecks {
                 "Reopening the same tree starts a new session after the output was consumed");
     }
 
+    private static void checkChainSnapshots() {
+        List<BookmarkItem> items = new ArrayList<>();
+        String machine = "gt.recipe.wiremill";
+        for (int i = 0; i < 12; i++) {
+            ItemStack input = new ItemStack(Items.dye, 1 + i % 3, i % 4);
+            if (i >= 8) input.setStackDisplayName("tagged " + i);
+            addPullRecipe(items, machine, new ItemStack(Items.diamond), 1 + i, input);
+        }
+        for (int amount : new int[] { 250, 750 }) {
+            addPullRecipe(items, "mixer", new ItemStack(Items.gold_ingot), 2,
+                    ItemFluidDisplay.createStack(FluidRegistry.WATER, amount));
+        }
+        addPullRecipe(items, "mixer", new ItemStack(Items.gold_ingot), 2,
+                ItemFluidDisplay.createStack(FluidRegistry.LAVA, 250));
+        List<BookmarkItem> snapshot = ChainRecipe.snapshot(items);
+        for (int i = 0; i < items.size(); i++) {
+            BookmarkItem raw = items.get(i), indexed = snapshot.get(i);
+            check(raw != indexed && raw.recipeId != indexed.recipeId && raw.equals(indexed) && indexed.equals(raw)
+                    && raw.hashCode() == indexed.hashCode() && raw.recipeId.hashCode() == indexed.recipeId.hashCode()
+                    && raw.recipeId.toJsonObject().equals(indexed.recipeId.toJsonObject()),
+                    "Ordinary NEI bookmarks and local snapshots are interchangeable");
+            check(Plan.recipeColor(raw.recipeId) == Plan.recipeColor(indexed.recipeId),
+                    "Staging, backpack and machine share the same color");
+            for (int j = 0; j < items.size(); j++) {
+                check(raw.equals(items.get(j)) == indexed.equals(snapshot.get(j))
+                        && raw.recipeId.equals(items.get(j).recipeId) == indexed.recipeId.equals(snapshot.get(j).recipeId),
+                        "Snapshot comparisons preserve NEI metadata, NBT, quantity and fluid rules");
+            }
+        }
+        check(Plan.recipeColor(items.get(0).recipeId) != Plan.recipeColor(items.get(2).recipeId),
+                "Different materials on the same machine are distinguishable");
+    }
+
+    private static void checkBackgroundRefresh() {
+        ItemStack[] slots = new ItemStack[36];
+        slots[9] = new ItemStack(Items.iron_ingot, 4);
+        slots[10] = slots[9].copy();
+        List<BookmarkItem> tree = new ArrayList<>();
+        addPullRecipe(tree, "gt.recipe.macerator", new ItemStack(Items.gold_ingot), 1, slots[9].copy());
+        addPullRecipe(tree, "gt.recipe.macerator", new ItemStack(Items.diamond), 1, new ItemStack(Items.coal));
+        Plan plan = new PlanSolver(tree, Collections.emptySet()).calculate(
+                ItemStackAmount.of(Arrays.asList(slots)), new ItemStackAmount());
+        InputHints.Backgrounds colors = new InputHints.Backgrounds();
+        colors.refresh(slots, plan);
+        ItemStack original = slots[9];
+        List<Integer> first = colors.colors(original, 0);
+        colors.refresh(slots, plan);
+        check(!first.isEmpty() && first == colors.colors(original, 0) && colors.colors(slots[10], 0).isEmpty(),
+                "Unchanged stacks reuse tints");
+        slots[9] = original.copy();
+        colors.refresh(slots, plan);
+        check(colors.colors(original, 0).isEmpty() && !colors.colors(slots[9], 0).isEmpty(),
+                "Equal server replacement gets its own highlight");
+        slots[9].stackSize = 2;
+        colors.refresh(slots, plan);
+        check(!colors.colors(slots[10], 0).isEmpty(), "In-place count changes rebuild the allocation");
+        slots[9].setStackDisplayName("new NBT");
+        colors.refresh(slots, plan);
+        check(colors.colors(slots[9], 0).isEmpty() && !colors.colors(slots[10], 0).isEmpty(),
+                "In-place NBT changes clear stale highlights");
+        colors.refresh(slots, Plan.NO_TREE);
+        check(colors.colors(slots[10], 0).isEmpty(), "Switching plans clears the previous highlights");
+        colors.refresh(slots, plan);
+        colors.clear();
+        check(colors.colors(slots[10], 0).isEmpty(), "Closing inventory drops its references");
+    }
+
     private static void checkInventoryOrder() {
         ItemStack[] inventory = new ItemStack[37];
         inventory[0] = new ItemStack(Items.iron_ingot);
@@ -332,6 +404,13 @@ public final class MachineMarkerChecks {
                 LEFT, controllers.get(LEFT));
         check(loading.hints.size() == 3 && !loading.hints.containsKey(inventory[12]),
                 "The kiln's other recipe cannot light up the spare sixteen");
+        colors.refresh(loading.hints);
+        List<Integer> machineColors = colors.colors(inventory[9], 0);
+        colors.refresh(loading.hints);
+        check(!machineColors.isEmpty() && machineColors == colors.colors(inventory[9], 0)
+                && colors.colors(inventory[12], 0).isEmpty(), "A stable machine allocation reuses only assigned tints");
+        colors.refresh(Collections.emptyMap());
+        check(colors.colors(inventory[9], 0).isEmpty(), "An empty machine allocation clears old slot colors");
         Map<Integer, List<InputAllocation.Hint>> loads = new HashMap<>();
         for (int i = 0; i < 3; i++) loads.put(i, loading.hints.get(inventory[9 + i]));
         order = InputHints.order(inventory, controllers.get(LEFT), counts, loads, null);

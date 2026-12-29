@@ -2,8 +2,8 @@ package cr.chromapie.neikit;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -23,6 +23,7 @@ import cr.chromapie.neikit.preparation.PreparationClient;
 
 final class CraftingPlanTracker {
     private List<BookmarkItem> chain = Collections.emptyList();
+    private List<Integer> positions = Collections.emptyList();
     private Set<RecipeId> collapsed = Collections.emptySet();
     private PlanSolver solver;
     private Plan calculated;
@@ -49,6 +50,7 @@ final class CraftingPlanTracker {
         solver = null;
         calculated = null;
         chain = Collections.emptyList();
+        positions = Collections.emptyList();
         collapsed = Collections.emptySet();
     }
 
@@ -59,21 +61,22 @@ final class CraftingPlanTracker {
     }
 
     void updateTree(Map<Integer, BookmarkItem> items, Set<RecipeId> collapsedRecipes) {
-        // Sort by position so moving a different group cannot change this group's definition.
-        List<BookmarkItem> ordered = new ArrayList<>(new TreeMap<>(items).values());
-        if (solver != null && collapsed.equals(collapsedRecipes) && sameChain(ordered)) {
-            return;
-        }
+        boolean sameGroup = solver != null && chain.size() == items.size() && collapsed.equals(collapsedRecipes);
+        if (sameGroup && sameChain(items, positions)) return;
+        // Another group can shift all slot numbers without changing this group's definition.
+        TreeMap<Integer, BookmarkItem> sorted = new TreeMap<>(items);
+        positions = new ArrayList<>(sorted.keySet());
+        if (sameGroup && sameChain(items, positions)) return;
         collapsed = new HashSet<>(collapsedRecipes);
-        chain = new ArrayList<>(ordered.size());
-        for (BookmarkItem item : ordered) {
+        chain = new ArrayList<>(sorted.size());
+        for (BookmarkItem item : sorted.values()) {
             BookmarkItem copy = item.copy();
             copy.itemStack = item.itemStack.copy();
-            copy.permutations = new HashMap<>();
+            copy.permutations = new LinkedHashMap<>();
             item.permutations.forEach((key, stack) -> copy.permutations.put(key, stack.copy()));
             chain.add(copy);
         }
-        solver = new PlanSolver(ordered, collapsed);
+        solver = new PlanSolver(chain, collapsed);
         calculated = null;
     }
 
@@ -137,14 +140,11 @@ final class CraftingPlanTracker {
         return scheduled || isComplete() ? calculated : null;
     }
 
-    private boolean sameChain(List<BookmarkItem> current) {
-        if (chain.size() != current.size()) {
-            return false;
-        }
+    private boolean sameChain(Map<Integer, BookmarkItem> current, List<Integer> keys) {
         for (int i = 0; i < chain.size(); i++) {
             BookmarkItem previous = chain.get(i);
-            BookmarkItem item = current.get(i);
-            if (!Objects.equals(previous.recipeId, item.recipeId) || previous.type != item.type
+            BookmarkItem item = current.get(keys.get(i));
+            if (item == null || !Objects.equals(previous.recipeId, item.recipeId) || previous.type != item.type
                     || previous.multiplier != item.multiplier || previous.factor != item.factor
                     || previous.chance != item.chance || previous.fluidCellAmount != item.fluidCellAmount
                     || !ItemStack.areItemStacksEqual(previous.itemStack, item.itemStack)

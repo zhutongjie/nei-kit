@@ -13,7 +13,9 @@ import codechicken.nei.recipe.StackInfo;
 
 public final class Plan {
     public static int recipeColor(RecipeId recipe) {
-        float hue = (recipe.hashCode() & 0xFFFF) / 65536F;
+        // Adjacent metadata values should not paint the whole machine batch the same color.
+        int seed = ChainRecipe.colorSeed(recipe);
+        float hue = (seed * 0x9E3779B9 >>> 16) / 65536F;
         return java.awt.Color.HSBtoRGB(hue, 0.65F, 1F);
     }
 

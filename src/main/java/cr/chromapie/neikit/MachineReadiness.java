@@ -251,11 +251,18 @@ final class MachineReadiness {
         }
 
         boolean matches(ItemStack stack) {
-            return stack != null && items.stream().anyMatch(item -> NEIClientUtils.areStacksSameTypeCraftingWithNBT(item, stack));
+            if (stack == null) return false;
+            for (int i = 0; i < items.size(); i++) {
+                if (NEIClientUtils.areStacksSameTypeCraftingWithNBT(items.get(i), stack)) return true;
+            }
+            return false;
         }
 
         boolean matches(FluidStack stack) {
-            return fluids.stream().anyMatch(fluid -> fluid.isFluidEqual(stack));
+            for (int i = 0; i < fluids.size(); i++) {
+                if (fluids.get(i).isFluidEqual(stack)) return true;
+            }
+            return false;
         }
     }
 
@@ -420,11 +427,17 @@ final class MachineReadiness {
         final List<Supply> supplies;
         final long[][] assigned;
         final boolean[][] matches;
+        private final boolean[] visited;
+
+        Allocation(int inputs, List<Supply> supplies) {
+            this.supplies = supplies;
+            visited = new boolean[supplies.size()];
+            assigned = new long[inputs][supplies.size()];
+            matches = new boolean[inputs][supplies.size()];
+        }
 
         Allocation(List<Demand> demands, List<Supply> supplies) {
-            this.supplies = supplies;
-            assigned = new long[demands.size()][supplies.size()];
-            matches = new boolean[demands.size()][supplies.size()];
+            this(demands.size(), supplies);
             for (int i = 0; i < demands.size(); i++) {
                 Demand demand = demands.get(i);
                 for (int j = 0; j < supplies.size(); j++) {
@@ -441,7 +454,8 @@ final class MachineReadiness {
         long satisfy(int demand, long required, int supplyLimit) {
             long allocated = 0;
             while (allocated < required) {
-                long moved = move(demand, required - allocated, new boolean[supplyLimit]);
+                java.util.Arrays.fill(visited, 0, supplyLimit, false);
+                long moved = move(demand, required - allocated, supplyLimit);
                 if (moved == 0) {
                     break;
                 }
@@ -451,8 +465,8 @@ final class MachineReadiness {
         }
 
         // Reassign a shared alternative when another slot needs the only compatible stack.
-        private long move(int demand, long amount, boolean[] visited) {
-            for (int stock = 0; stock < visited.length; stock++) {
+        private long move(int demand, long amount, int supplyLimit) {
+            for (int stock = 0; stock < supplyLimit; stock++) {
                 if (!matches[demand][stock] || visited[stock]) {
                     continue;
                 }
@@ -466,7 +480,7 @@ final class MachineReadiness {
                 }
                 for (int other = 0; other < assigned.length; other++) {
                     if (other != demand && assigned[other][stock] > 0) {
-                        long moved = move(other, Math.min(amount, assigned[other][stock]), visited);
+                        long moved = move(other, Math.min(amount, assigned[other][stock]), supplyLimit);
                         if (moved > 0) {
                             assigned[other][stock] -= moved;
                             assigned[demand][stock] += moved;

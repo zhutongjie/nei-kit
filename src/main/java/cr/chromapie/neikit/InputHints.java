@@ -4,6 +4,7 @@ import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,6 +43,8 @@ import codechicken.nei.guihook.IContainerInputHandler;
 import cpw.mods.fml.client.registry.ClientRegistry;
 import codechicken.nei.recipe.StackInfo;
 import cr.chromapie.neikit.InputAllocation.Hint;
+import cr.chromapie.neikit.MachineReadiness.Allocation;
+import cr.chromapie.neikit.MachineReadiness.Supply;
 import cr.chromapie.neikit.MachineSnapshot.Port;
 import cr.chromapie.neikit.preparation.Preparation;
 import cr.chromapie.neikit.preparation.PreparationClient;
@@ -151,7 +154,16 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         for (Plan.Step step : steps) {
             if (loads != null) {
                 // The live allocator has already credited machine ports, tools and alternative inputs.
-                List<Integer> sources = new ArrayList<>(loads.keySet());
+                List<Integer> sources = new ArrayList<>();
+                for (Map.Entry<Integer, List<Hint>> entry : loads.entrySet()) {
+                    if (left[entry.getKey()] == 0) continue;
+                    for (Hint hint : entry.getValue()) {
+                        if (hint.step == step) {
+                            sources.add(entry.getKey());
+                            break;
+                        }
+                    }
+                }
                 sources.sort(java.util.Comparator.comparingInt(i -> rank(step, inventory[i + 9])));
                 for (int i : sources) {
                     for (Hint hint : loads.get(i)) {
@@ -166,16 +178,17 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 }
                 continue;
             }
-            for (List<ItemStack> variants : step.sortInputs) {
-                if (variants.isEmpty()) continue;
-                int unit = variants.get(0).stackSize;
-                long rounds = Math.max(1, step.carriedCrafts);
-                long needed = unit == 0 ? 1 : Math.min(rounds, Integer.MAX_VALUE / unit) * unit;
+            long[][] assignments = alternatives(step, inventory, left, hotbar);
+            for (int input = 0; input < step.sortInputs.size(); input++) {
+                List<ItemStack> variants = step.sortInputs.get(input);
+                long needed = required(step, variants);
                 for (int i = 0; i < left.length && needed > 0; i++) {
                     if (left[i] == 0) continue;
                     ItemStack stack = inventory[i + 9];
-                    if (variants.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) continue;
-                    int take = (int) Math.min(needed, left[i]);
+                    int take = assignments == null
+                            ? (matches(variants, stack) ? (int) Math.min(needed, left[i]) : 0)
+                            : (int) Math.min(left[i], assignments[input][i]);
+                    if (take == 0) continue;
                     if (colors != null) colors.colors(stack, step.recipeColor);
                     if (take < left[i] && (!Settings.splitStacks || free == 0)) take = left[i];
                     if (take < left[i]) free--;
@@ -187,9 +200,12 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
                 // Only highlight the hotbar for quantities the main inventory could not supply.
                 if (colors != null) for (int i = 0; i < hotbar.length && needed > 0; i++) {
                     ItemStack stack = inventory[i];
-                    if (hotbar[i] == 0 || variants.stream().noneMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) continue;
+                    if (hotbar[i] == 0) continue;
+                    int take = assignments == null
+                            ? (matches(variants, stack) ? (int) Math.min(needed, hotbar[i]) : 0)
+                            : (int) Math.min(hotbar[i], assignments[input][left.length + i]);
+                    if (take == 0) continue;
                     colors.colors(stack, step.recipeColor);
-                    int take = (int) Math.min(needed, hotbar[i]);
                     hotbar[i] -= take;
                     needed -= take;
                 }
@@ -212,21 +228,104 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         return indices;
     }
 
+    private static long required(Plan.Step step, List<ItemStack> variants) {
+        if (variants.isEmpty()) return 0;
+        int unit = variants.get(0).stackSize;
+        long rounds = Math.max(1, step.carriedCrafts);
+        return unit == 0 ? 1 : Math.min(rounds, Integer.MAX_VALUE / unit) * unit;
+    }
+
+    // An earlier flexible input must not consume the only stack a later input accepts.
+    // Use the machine allocator only for recipes with substitutions. Preserve existing
+    // slot order whenever the greedy assignment fits, including on repeated sorts.
+    private static long[][] alternatives(Plan.Step step, ItemStack[] inventory, int[] left, int[] hotbar) {
+        if (step.sortInputs.size() < 2) return null;
+        boolean flexible = false;
+        for (List<ItemStack> variants : step.sortInputs) {
+            if (variants.size() > 1) {
+                flexible = true;
+                break;
+            }
+        }
+        if (!flexible) return null;
+        List<Supply> supplies = new ArrayList<>(left.length + hotbar.length);
+        for (int i = 0; i < left.length; i++) supplies.add(new Supply(inventory[i + 9], null, left[i], false));
+        for (int i = 0; i < hotbar.length; i++) supplies.add(new Supply(inventory[i], null, hotbar[i], false));
+        Allocation allocation = new Allocation(step.sortInputs.size(), supplies);
+        for (int i = 0; i < step.sortInputs.size(); i++) {
+            List<ItemStack> variants = step.sortInputs.get(i);
+            long need = required(step, variants);
+            for (int j = 0; j < supplies.size(); j++) {
+                Supply supply = supplies.get(j);
+                if (supply.item == null || !matches(variants, supply.item)) continue;
+                allocation.matches[i][j] = true;
+                if (j >= left.length) continue;
+                long take = Math.min(need, supply.remaining);
+                allocation.assigned[i][j] = take;
+                supply.remaining -= take;
+                need -= take;
+            }
+            if (need > 0) need -= allocation.satisfy(i, need, left.length);
+            if (need > 0) allocation.satisfy(i, need);
+        }
+        return allocation.assigned;
+    }
+
+    private static boolean matches(List<ItemStack> variants, ItemStack stack) {
+        for (int i = 0; i < variants.size(); i++) {
+            if (StackInfo.equalItemAndNBT(variants.get(i), stack, true)) return true;
+        }
+        return false;
+    }
+
     private static int rank(Plan.Step step, ItemStack stack) {
         for (int i = 0; i < step.sortInputs.size(); i++) {
-            if (step.sortInputs.get(i).stream().anyMatch(item -> StackInfo.equalItemAndNBT(item, stack, true))) return i;
+            if (matches(step.sortInputs.get(i), stack)) return i;
         }
         return Integer.MAX_VALUE;
     }
 
     private Window window;
     private final Backgrounds backgrounds = new Backgrounds();
-    private GuiContainer backgroundScreen;
     private GuiContainer inventoryScreen;
     private Plan inventoryPlan;
     private Plan trackedPlan = Plan.NO_TREE;
 
     static final class Backgrounds {
+        private final ItemStack[] sources = new ItemStack[36];
+        private final ItemStack[] snapshots = new ItemStack[36];
+        private Plan current;
+        private boolean split;
+        private Map<ItemStack, List<Hint>> machine;
+
+        void refresh(Map<ItemStack, List<Hint>> hints) {
+            if (machine == hints) return;
+            clear();
+            machine = hints;
+            hints.forEach((stack, loads) -> {
+                for (Hint hint : loads) colors(stack, hint.color);
+            });
+        }
+
+        void refresh(ItemStack[] inventory, Plan plan) {
+            boolean changed = current != plan || split != Settings.splitStacks;
+            for (int i = 0; i < sources.length; i++) {
+                ItemStack stack = inventory[i];
+                // Server sync can replace an equal stack, or change the same object's count or NBT.
+                if (sources[i] != stack || !ItemStack.areItemStacksEqual(snapshots[i], stack)) {
+                    changed = true;
+                    sources[i] = stack;
+                    snapshots[i] = ItemStack.copyItemStack(stack);
+                }
+            }
+            if (!changed) return;
+            machine = null;
+            byStack.clear();
+            order(inventory, plan.focusedBatch, new int[27], null, this);
+            current = plan;
+            split = Settings.splitStacks;
+        }
+
         // Two equal stacks can have different destinations, even when their sizes also match.
         private final Map<ItemStack, List<Integer>> byStack = new IdentityHashMap<>();
 
@@ -238,13 +337,19 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         }
 
         void clear() {
-            byStack.clear();
+            machine = null;
+            if (!byStack.isEmpty()) byStack.clear();
+            if (current == null) return;
+            current = null;
+            java.util.Arrays.fill(sources, null);
+            java.util.Arrays.fill(snapshots, null);
         }
     }
 
     void closeScreen() {
         backgrounds.clear();
-        backgroundScreen = null;
+        window = null;
+        screen = null;
         inventoryScreen = null;
         inventoryPlan = null;
         trackedPlan = Plan.NO_TREE;
@@ -294,12 +399,6 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         trackedPlan = gui == null ? Plan.NO_TREE : plan;
         inventoryScreen = gui instanceof GuiInventory
                 && plan.focusedStep() != null ? gui : null;
-        backgrounds.clear();
-        backgroundScreen = null;
-        if (inventoryScreen != null && Settings.inventoryHints) {
-            backgroundScreen = inventoryScreen;
-            order(mc.thePlayer.inventory.mainInventory, plan.focusedBatch, new int[27], null, backgrounds);
-        }
         inventoryPlan = inventoryScreen == null ? null : plan;
         if (gui != null && (gui.inventorySlots != mc.thePlayer.openContainer
                 || gui.inventorySlots == mc.thePlayer.inventoryContainer)) gui = null;
@@ -316,6 +415,13 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         if (window != null && window.tile != null && window.tile.isInvalid()) window = null;
         boolean changed = probe.watch(mc, window != null && window.watch ? window.container : null);
         if (window != null) window.update(mc.thePlayer, plan, catalog, probe.inputs, changed);
+        if (inventoryScreen != null && Settings.inventoryHints) {
+            backgrounds.refresh(mc.thePlayer.inventory.mainInventory, plan);
+        } else if (window != null && Settings.inputHints) {
+            backgrounds.refresh(window.highlighted);
+        } else {
+            backgrounds.clear();
+        }
     }
 
     private static final class Window {
@@ -402,8 +508,10 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             }
             java.util.Set<String> maps = MachineWindow.recipeMaps(player.worldObj.getTileEntity(
                     pos.chunkPosX, pos.chunkPosY, pos.chunkPosZ));
+            Map<String, Boolean> supported = new HashMap<>();
             List<Plan.Step> steps = Stream.concat(plan.steps.stream(), plan.blocked.stream())
-                    .filter(step -> catalog.matchesWindow(step.handlerId, maps, block, catalyst))
+                    .filter(step -> supported.computeIfAbsent(step.handlerId,
+                            handler -> catalog.matchesWindow(handler, maps, block, catalyst)))
                     .collect(Collectors.toList());
             if (!steps.isEmpty()) matching.put(pos, steps);
         }
@@ -458,12 +566,18 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
             return result;
         }
 
-        List<Hint> currentHints(Slot slot) {
+        ItemStack currentStack(Slot slot) {
             if (slot == null || highlighted.isEmpty()) return null;
             int i = slot.slotNumber;
             if (i < 0 || i >= slots.length || slots[i] != slot || !playerSlot[i]) return null;
-            List<Hint> hints = highlighted.get(stacks[i]);
-            return hints != null && ItemStack.areItemStacksEqual(stacks[i], slot.getStack()) ? hints : null;
+            ItemStack snapshot = stacks[i];
+            return snapshot != null && highlighted.containsKey(snapshot)
+                    && ItemStack.areItemStacksEqual(snapshot, slot.getStack()) ? snapshot : null;
+        }
+
+        List<Hint> currentHints(Slot slot) {
+            ItemStack stack = currentStack(slot);
+            return stack == null ? null : highlighted.get(stack);
         }
     }
 
@@ -496,11 +610,19 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         GuiDraw.drawMultilineTip(font, area.x, area.y - height - 9, lines);
     }
 
+    private List<Integer> slotColors(GuiContainer gui, Slot slot) {
+        if (gui != gui.mc.currentScreen || slot instanceof SlotCrafting) return Collections.emptyList();
+        ItemStack stack;
+        if (gui == inventoryScreen && Settings.inventoryHints) stack = slot.getStack();
+        else if (gui == screen && Settings.inputHints && window != null) stack = window.currentStack(slot);
+        else return Collections.emptyList();
+        return stack == null ? Collections.emptyList() : backgrounds.colors(stack, 0);
+    }
+
     @Override
     public void renderSlotOverlay(GuiContainer gui, Slot slot) {
-        if (!Settings.animatedFrame || gui != backgroundScreen || gui != gui.mc.currentScreen
-                || slot instanceof SlotCrafting || slot.getStack() == null) return;
-        List<Integer> colors = backgrounds.colors(slot.getStack(), 0);
+        if (!Settings.animatedFrame) return;
+        List<Integer> colors = slotColors(gui, slot);
         if (!colors.isEmpty()) drawFrame(slot.xDisplayPosition - 1, slot.yDisplayPosition - 1, colors);
     }
 
@@ -558,19 +680,7 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     @Override public void onMouseDragged(GuiContainer gui, int x, int y, int button, long time) {}
     @Override
     public void renderSlotUnderlay(GuiContainer gui, Slot slot) {
-        if (gui != gui.mc.currentScreen || slot instanceof SlotCrafting) return;
-        ItemStack stack = slot.getStack();
-        if (stack == null) return;
-        // Paint only physical stacks reserved by the current machine allocation.
-        if (Settings.inputHints && window != null && gui == screen) {
-            List<Hint> hints = window.currentHints(slot);
-            if (hints != null) {
-                backgroundScreen = gui;
-                for (Hint hint : hints) backgrounds.colors(stack, hint.color);
-            }
-        }
-        if (gui != backgroundScreen) return;
-        List<Integer> colors = backgrounds.colors(stack, 0);
+        List<Integer> colors = slotColors(gui, slot);
         for (int i = 0; i < colors.size(); i++) {
             int start = 16 * i / colors.size();
             int end = 16 * (i + 1) / colors.size();

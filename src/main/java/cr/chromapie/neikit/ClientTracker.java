@@ -94,8 +94,7 @@ public final class ClientTracker {
                 () -> pendingScreen = this::openConfig, () -> pendingScreen = this::openTabManager, this::applyConfig));
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
                 .registerReloadListener(manager -> {
-                    machineOverlay.invalidateLayout();
-        if (selection != null) selection.tracker.invalidatePlan();
+                    invalidateDisplay();
                     recipeTabs.invalidate();
                 });
         Runtime.getRuntime().addShutdownHook(new Thread(lan::close, "NEI Kit LAN shutdown"));
@@ -146,8 +145,15 @@ public final class ClientTracker {
         }
     }
 
-    private void applyConfig() {
+    private void invalidateDisplay() {
         machineOverlay.invalidateLayout();
+        HudOverlay.invalidate();
+        if (selection != null) selection.tracker.invalidatePlan();
+        ticksUntilRefresh = 0;
+    }
+
+    private void applyConfig() {
+        invalidateDisplay();
         int port = Settings.lanEnabled ? Settings.lanPort : 0;
         if (port != sharingPort) {
             sharingPort = port;
@@ -161,7 +167,6 @@ public final class ClientTracker {
                 }
             }
         }
-        ticksUntilRefresh = 0;
     }
 
     private void openConfig() {
@@ -245,6 +250,7 @@ public final class ClientTracker {
 
     private void refreshPlan(Minecraft mc, String language) {
         if (mc.theWorld == null || mc.thePlayer == null) {
+            HudOverlay.invalidate();
             selection = null;
             shareNoticeShown = false;
             plan = Plan.NO_TREE;
@@ -263,6 +269,7 @@ public final class ClientTracker {
             restorePreparationTree();
         }
         if (selection == null) {
+            if (plan != Plan.NO_TREE) HudOverlay.invalidate();
             plan = Plan.NO_TREE;
             return;
         }

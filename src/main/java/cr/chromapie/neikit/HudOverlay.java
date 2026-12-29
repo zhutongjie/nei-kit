@@ -2,11 +2,14 @@ package cr.chromapie.neikit;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
+import java.util.ArrayList;
+import java.util.List;
 
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.item.ItemStack;
 
 import org.lwjgl.opengl.GL11;
 
@@ -14,7 +17,6 @@ import codechicken.nei.guihook.GuiContainerManager;
 import codechicken.nei.recipe.RecipeTooltipLineHandler;
 import codechicken.nei.recipe.StackInfo;
 import codechicken.nei.util.ReadableNumberConverter;
-import net.minecraft.item.ItemStack;
 
 final class HudOverlay {
     private static final int PAD = 5;
@@ -28,30 +30,86 @@ final class HudOverlay {
     private static final int WORKBENCH = 0x8FC5FF;
 
     private static RecipeTooltipLineHandler preview;
+    private static List<ItemStack> fallbackInputs;
+    private static final List<RowText> labels = new ArrayList<>();
+    private static Plan displayed;
+    private static String heading;
+    private static String blocked;
+    private static String more;
+    private static int hidden;
 
     private HudOverlay() {}
+
+    static void invalidate() {
+        preview = null;
+        fallbackInputs = null;
+        displayed = null;
+        labels.clear();
+    }
+
+    // Format just the visible rows once per plan. The animation and screen layout remain live.
+    private static final class RowText {
+        final String name;
+        final String quantity;
+        final String status;
+        final String shortage;
+
+        RowText(Plan.Step step, boolean first) {
+            Plan.Product item = step.items.get(0);
+            name = step.items.size() == 1 ? item.name : item.name + " +" + (step.items.size() - 1);
+            quantity = step.status == Plan.Status.GATHER ? item.amount + (item.fluid ? " L" : "") : "×" + step.roundLabel();
+            status = I18n.format("neikit.hud.status." + statusKey(step));
+            shortage = showMissing(step, first)
+                    ? I18n.format("neikit.hud.shortage", step.missingAmount, step.missingInput.getDisplayName()) : null;
+        }
+    }
+
+    private static void prepareText(Plan plan, int rows) {
+        if (displayed != plan) {
+            displayed = plan;
+            labels.clear();
+            heading = I18n.format("neikit.hud.title");
+            if (plan.focusedBatch.size() > 1) heading += "  " + I18n.format("neikit.hud.batch", plan.focusedBatch.size());
+            blocked = plan.blocked.isEmpty() ? "" : I18n.format("neikit.hud.blocked", plan.blocked.size());
+            hidden = 0;
+        }
+        while (labels.size() < rows) {
+            labels.add(new RowText(plan.displaySteps.get(labels.size()), labels.isEmpty()));
+        }
+        int count = plan.displaySteps.size() - rows;
+        if (count > 0 && count != hidden) {
+            hidden = count;
+            more = I18n.format("neikit.hud.more", count);
+        }
+    }
 
     private static Dimension previewSize(Plan plan, int width) {
         if (!Settings.hudPreview || !plan.canPreview()) {
             preview = null;
+            fallbackInputs = null;
             return new Dimension();
         }
         if (preview == null || !plan.preview.equals(preview.getRecipeId())) {
             preview = new RecipeTooltipLineHandler(plan.preview);
+            fallbackInputs = null;
         }
         Dimension size = preview.getSize();
-        if (size.width > 0 && size.height > 0) return size;
+        if (size.width > 0 && size.height > 0) {
+            fallbackInputs = null;
+            return size;
+        }
         // Some handlers expose only bookmark ingredients, without a drawable NEI recipe.
         int columns = Math.max(1, width / OverlayItems.PITCH);
-        int rows = (plan.preview.getIngredients().size() + columns - 1) / columns;
+        if (fallbackInputs == null) fallbackInputs = plan.preview.getIngredients();
+        int rows = (fallbackInputs.size() + columns - 1) / columns;
         return new Dimension(width, rows * OverlayItems.PITCH);
     }
 
-    private static void drawPreview(Plan plan, int x, int y, int width, Dimension size, float scale) {
-        if (preview.getSize().width <= 0 || preview.getSize().height <= 0) {
+    private static void drawPreview(int x, int y, int width, Dimension size, float scale) {
+        if (fallbackInputs != null) {
             int columns = Math.max(1, width / OverlayItems.PITCH);
             int index = 0;
-            for (ItemStack input : plan.preview.getIngredients()) {
+            for (ItemStack input : fallbackInputs) {
                 long count = StackInfo.getAmount(input);
                 String label = count > 1 ? ReadableNumberConverter.INSTANCE.toWideReadableForm(count) : "";
                 OverlayItems.draw(x + index % columns * OverlayItems.PITCH, y + index / columns * OverlayItems.PITCH,
@@ -109,6 +167,7 @@ final class HudOverlay {
         int x = Settings.corner.right() ? resolution.getScaledWidth() - width - xInset : xInset;
         int y = Settings.corner.bottom() ? screenHeight - height - yInset : yInset;
 
+        prepareText(plan, rows);
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         try {
             if (rows > 0) {
@@ -117,8 +176,6 @@ final class HudOverlay {
             GuiContainerManager.enable2DRender();
             Gui.drawRect(x, y, x + width, y + height, 0xE8161D2A);
             Gui.drawRect(x, y, x + width, y + 1, 0xFF7397BC);
-            String heading = I18n.format("neikit.hud.title");
-            if (plan.focusedBatch.size() > 1) heading += "  " + I18n.format("neikit.hud.batch", plan.focusedBatch.size());
             text(font, heading, x + PAD, y + PAD, width - 2 * PAD, TEXT);
             int rowY = y + headerHeight - PAD;
             for (int i = 0; i < rows; i++) {
@@ -127,20 +184,20 @@ final class HudOverlay {
                 if (i == 0 && step == plan.focusedStep()) {
                     Gui.drawRect(x + 1, rowY, x + width - 1, rowY + rowHeight, 0x354B7297);
                 }
-                drawStep(font, step, x, rowY, width, rowHeight, i == 0);
+                drawStep(font, step, labels.get(i), x, rowY, width, rowHeight, i == 0);
                 rowY += rowHeight;
                 if (i == 0 && previewHeight > 0) {
-                    drawPreview(plan, x + PAD, rowY, contentWidth, size, scale);
+                    drawPreview(x + PAD, rowY, contentWidth, size, scale);
                     rowY += previewHeight;
                 }
             }
             if (overflow) {
-                text(font, I18n.format("neikit.hud.more", plan.displaySteps.size() - rows), x + PAD, rowY + 1,
+                text(font, more, x + PAD, rowY + 1,
                         width - 2 * PAD, MUTED);
                 rowY += lineHeight;
             }
             if (!plan.blocked.isEmpty()) {
-                text(font, I18n.format("neikit.hud.blocked", plan.blocked.size()), x + PAD, rowY + 1,
+                text(font, blocked, x + PAD, rowY + 1,
                         width - 2 * PAD, WAITING);
             }
         } finally {
@@ -162,7 +219,8 @@ final class HudOverlay {
         return Math.max(ROW_HEIGHT, lines + 5);
     }
 
-    private static void drawStep(FontRenderer font, Plan.Step step, int x, int y, int width, int height, boolean first) {
+    private static void drawStep(FontRenderer font, Plan.Step step, RowText row,
+            int x, int y, int width, int height, boolean first) {
         Plan.Product item = step.items.get(0);
         boolean gather = step.status == Plan.Status.GATHER;
         int color = step.partial() ? 0x54DAFF : step.carriedCrafts > 0 ? 0x50FF89 : gather ? 0xFF7474
@@ -172,20 +230,19 @@ final class HudOverlay {
         int left = x + PAD + 20;
         int right = x + width - PAD;
         int top = y + 2;
-        String quantity = gather ? item.amount + (item.fluid ? " L" : "") : "×" + step.roundLabel();
+        String quantity = row.quantity;
         if (font.getStringWidth(quantity) > (right - left) / 2) {
             String max = ReadableNumberConverter.INSTANCE.toWideReadableForm(gather ? item.amount : step.crafts);
             quantity = gather ? max + (item.fluid ? " L" : "") : "×" + (step.partial()
                     ? ReadableNumberConverter.INSTANCE.toWideReadableForm(step.carriedCrafts) + "/" : "") + max;
         }
         int amountWidth = Math.min(font.getStringWidth(quantity), Math.max(0, right - left - 16));
-        String name = step.items.size() == 1 ? item.name : item.name + " +" + (step.items.size() - 1);
-        text(font, name, left, top, right - left - amountWidth - 3, Settings.statusLabels ? TEXT : color);
+        text(font, row.name, left, top, right - left - amountWidth - 3, Settings.statusLabels ? TEXT : color);
         text(font, quantity, right - amountWidth, top, amountWidth, color);
         top += font.FONT_HEIGHT + 2;
         int lineHeight = step.inputIcons().isEmpty() ? font.FONT_HEIGHT : Math.max(font.FONT_HEIGHT, OverlayItems.SIZE);
         if (Settings.statusLabels) {
-            String label = I18n.format("neikit.hud.status." + statusKey(step));
+            String label = row.status;
             int labelWidth = Math.min(font.getStringWidth(label), right - left);
             text(font, label, left, top + (lineHeight - font.FONT_HEIGHT) / 2, labelWidth, color);
             left += labelWidth + 4;
@@ -193,9 +250,8 @@ final class HudOverlay {
         if (!gather && (Settings.statusLabels || first || !step.inputIcons().isEmpty()) && left < right) {
             drawHandler(font, step, left, top, right - left);
         }
-        if (showMissing(step, first)) {
-            String shortage = I18n.format("neikit.hud.shortage", step.missingAmount, step.missingInput.getDisplayName());
-            text(font, shortage, x + PAD, top + lineHeight + 2, width - 2 * PAD, color);
+        if (row.shortage != null) {
+            text(font, row.shortage, x + PAD, top + lineHeight + 2, width - 2 * PAD, color);
         }
     }
 

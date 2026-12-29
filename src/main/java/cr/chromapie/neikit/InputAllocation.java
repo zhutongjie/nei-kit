@@ -47,9 +47,12 @@ public final class InputAllocation {
         for (Plan.Step step : steps) {
             if (step.machineDemands.isEmpty() || assigned.contains(step)) continue;
             Trial best = null;
+            Demand single = machine.ordered ? null : singleMaterial(step);
             for (List<Port> group : groups) {
-                if (openPort != null && group.stream().noneMatch(port -> port.pos.equals(openPort))) continue;
-                Trial trial = WholeRounds.best(step.crafts, rounds -> {
+                if (openPort != null && !contains(group, openPort)) continue;
+                long limit = single == null ? step.crafts : availableRounds(step, single, group);
+                if (limit == 0 || best != null && best.rounds > limit) continue;
+                Trial trial = WholeRounds.best(limit, rounds -> {
                     Trial attempt = new Trial(group, openPort, rounds);
                     return attempt.prepare(step, machine.ordered) ? attempt : null;
                 });
@@ -67,6 +70,44 @@ public final class InputAllocation {
             best.toLoad.forEach((stack, amount) -> hints.computeIfAbsent(stack, key -> new ArrayList<>())
                     .add(new Hint(step, color, amount)));
         }
+    }
+
+    private static boolean contains(List<Port> group, ChunkPosition pos) {
+        for (Port port : group) {
+            if (port.pos.equals(pos)) return true;
+        }
+        return false;
+    }
+
+    // One consumed material plus any number of reusable tools needs no binary search.
+    // Ordered, mixed, and probabilistic recipes still use full allocation trials.
+    private static Demand singleMaterial(Plan.Step step) {
+        if (step.crafts <= 0) return null;
+        Demand result = null;
+        for (Demand demand : step.machineDemands) {
+            if (demand.requested <= 0) continue;
+            if (result != null || !demand.fluids.isEmpty() || demand.originalFluid != null
+                    || demand.requested % step.crafts != 0) return null;
+            result = demand;
+        }
+        return result;
+    }
+
+    private long availableRounds(Plan.Step step, Demand demand, List<Port> group) {
+        long available = 0;
+        for (Port port : group) {
+            if (!physical(port)) continue;
+            for (ItemStack stack : port.items) {
+                if (demand.matches(stack)) available += stack.stackSize - used.getOrDefault(stack, 0L);
+            }
+        }
+        for (ItemStack stack : carried) {
+            if (available >= demand.requested) return step.crafts;
+            if (demand.matches(stack) && !StackInfo.isFluidDisplayItem(stack)) {
+                available += stack.stackSize - used.getOrDefault(stack, 0L);
+            }
+        }
+        return Math.min(step.crafts, available / (demand.requested / step.crafts));
     }
 
     boolean assigned(Plan.Step step) {
@@ -196,8 +237,38 @@ public final class InputAllocation {
             return amount - used.getOrDefault(stack, 0L) - reserved.getOrDefault(stack, 0L);
         }
 
+        // With no competing inputs the first matching stacks are always optimal.
+        private boolean satisfyItem(Demand demand) {
+            Port target = targets.get(demand);
+            long needed = demand.requested;
+            for (Port port : ports) {
+                if (!physical(port) || target != null && target != port) continue;
+                for (ItemStack stack : port.items) {
+                    if (!demand.matches(stack)) continue;
+                    long take = Math.min(needed, remaining(stack, stack.stackSize));
+                    if (take <= 0) continue;
+                    reserved.merge(stack, take, Long::sum);
+                    needed -= take;
+                    if (needed == 0) return true;
+                }
+            }
+            boolean loading = accepts(target, false);
+            for (ItemStack stack : carried) {
+                if (!demand.matches(stack) || StackInfo.isFluidDisplayItem(stack)) continue;
+                long take = Math.min(needed, remaining(stack, stack.stackSize));
+                if (take <= 0) continue;
+                reserved.merge(stack, take, Long::sum);
+                transfer += take;
+                if (loading && stack != cursor) toLoad.merge(stack, take, Long::sum);
+                needed -= take;
+                if (needed == 0) return true;
+            }
+            return false;
+        }
+
         private boolean satisfy(List<Demand> demands, boolean fluid) {
             if (demands.isEmpty()) return true;
+            if (!fluid && demands.size() == 1) return satisfyItem(demands.get(0));
             List<Supply> supplies = new ArrayList<>();
             List<Port> sources = new ArrayList<>();
             for (Port port : ports) {

@@ -59,7 +59,70 @@ final class RecipeMatrixChecks {
             shared(random, machines[i % machines.length], i % 2);
             scenarios++;
         }
+        for (int i = 0; i < 60; i++) {
+            alternatives(random);
+            installedStock(random, machines[i % machines.length]);
+            scenarios += 2;
+        }
         System.out.println(scenarios + " variable recipe scenarios passed");
+    }
+
+    private static void alternatives(Random random) {
+        int flexible = 1 + random.nextInt(10);
+        int strict = flexible + random.nextInt(6);
+        int rounds = 1 + random.nextInt(3);
+        int spare = 1 + random.nextInt(16);
+        ItemStack[] slots = new ItemStack[36];
+        slots[0] = new ItemStack(Items.iron_ingot, strict * rounds);
+        slots[9] = slots[0].copy();
+        slots[10] = new ItemStack(Items.gold_ingot, flexible * rounds + spare);
+        List<List<ItemStack>> inputs = Arrays.asList(
+                Arrays.asList(new ItemStack(Items.iron_ingot, flexible), new ItemStack(Items.gold_ingot, flexible)),
+                Collections.singletonList(new ItemStack(Items.iron_ingot, strict)));
+        Plan.Step step = new Plan.Step(Plan.Status.READY, rounds, "press", "", Collections.emptyList(),
+                Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
+                inputs, 0xFF112233);
+        step.carriedCrafts = rounds;
+        List<Plan.Step> steps = Collections.singletonList(step);
+        int[] counts = new int[27];
+        for (int repeat = 0; repeat < 2; repeat++) {
+            List<Integer> order = InputHints.order(slots, steps, counts);
+            check(PreparationLayoutChecks.sortBackpack(slots, order, counts), "Alternative material split is valid");
+            check(slots[9].getItem() == Items.gold_ingot && slots[9].stackSize == flexible * rounds
+                    && slots[10].getItem() == Items.iron_ingot && slots[10].stackSize == strict * rounds
+                    && slots[11].getItem() == Items.gold_ingot && slots[11].stackSize == spare,
+                    "Reserve the only strict input before splitting alternatives");
+            InputHints.Backgrounds colors = new InputHints.Backgrounds();
+            InputHints.order(slots, steps, counts, null, colors);
+            check(colors.colors(slots[0], 0).isEmpty() && !colors.colors(slots[9], 0).isEmpty()
+                    && !colors.colors(slots[10], 0).isEmpty() && colors.colors(slots[11], 0).isEmpty(),
+                    "Alternative assignment uses the backpack before hotbar and excludes surplus");
+        }
+    }
+
+    private static void installedStock(Random random, String handler) {
+        int unit = 1 + random.nextInt(12), rounds = 1 + random.nextInt(23);
+        int loaded = random.nextInt(47), held = random.nextInt(13), count = 1 + random.nextInt(64);
+        ItemStack carried = new ItemStack(Items.iron_ingot, count);
+        ItemStack cursor = held == 0 ? null : new ItemStack(Items.iron_ingot, held);
+        List<ItemStack> stock = loaded == 0 ? Collections.emptyList()
+                : Collections.singletonList(new ItemStack(Items.iron_ingot, loaded));
+        MachineSnapshot.Port port = new MachineSnapshot.Port(BUS, MachineSnapshot.ITEM, -1, false,
+                stock, Collections.emptyList());
+        MachineSnapshot machine = new MachineSnapshot(true, false, Collections.emptyList(), Collections.singletonList(port));
+        MachineReadiness.Demand demand = new MachineReadiness.Demand(Collections.singletonList(carried),
+                Collections.emptyList(), unit * rounds, 0);
+        Plan.Step step = new Plan.Step(Plan.Status.READY, rounds, handler, handler, Collections.emptyList(),
+                Collections.emptyList(), Collections.singletonList(new Plan.Product(new ItemStack(Items.paper), rounds, false)),
+                Collections.singletonList(demand), Collections.emptyList());
+        InputAllocation allocation = new InputAllocation(Collections.singletonList(carried), cursor);
+        allocation.allocate(machine, BUS, Collections.singletonList(step));
+        int possible = Math.min(rounds, (count + loaded + held) / unit);
+        int load = Math.max(0, unit * possible - loaded - held);
+        check(allocation.assigned(step) == (possible > 0), handler + " whole rounds with installed material");
+        check(load == 0 ? allocation.hints.isEmpty() : allocation.hints.size() == 1
+                && allocation.hints.containsKey(carried) && allocation.hints.get(carried).get(0).amount == load,
+                handler + " deduct machine and cursor before highlighting carried stacks");
     }
 
     // Two valid recipes compete for the same material, spread across multiple stacks.
