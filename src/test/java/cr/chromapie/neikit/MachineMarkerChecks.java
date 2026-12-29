@@ -123,6 +123,7 @@ public final class MachineMarkerChecks {
         check(WholeRounds.best(Long.MAX_VALUE, n -> n <= 140 ? n : null) == 140,
                 "Round selection terminates at the long limit");
         check(WholeRounds.best(9, n -> null) == null, "No feasible whole round returns no reservation");
+        RecipeMatrixChecks.run(translationsForTests());
         checkKilnSorting();
         checkMachineBatches();
         checkSteamManufacturer();
@@ -274,6 +275,11 @@ public final class MachineMarkerChecks {
         order = InputHints.order(inventory, Collections.singletonList(recipe), counts);
         check(order.size() == 27 && counts[0] == 10 && counts[1] == 2,
                 "A full backpack keeps whole stacks when there is no space to split");
+    }
+
+    private static Map<String, String> translationsForTests() {
+        Locale locale = ReflectionHelper.getPrivateValue(LanguageManager.class, null, "currentLocale");
+        return ReflectionHelper.getPrivateValue(Locale.class, locale, "field_135032_a");
     }
 
     private static void checkKilnSorting() {
@@ -1164,7 +1170,7 @@ public final class MachineMarkerChecks {
         addPullRecipe(chain, "crafting", output, count, inputs);
     }
 
-    private static void addPullRecipe(List<BookmarkItem> chain, String handler, ItemStack output, long count,
+    static void addPullRecipe(List<BookmarkItem> chain, String handler, ItemStack output, long count,
             ItemStack... inputs) {
         RecipeId recipe = RecipeId.of(output, handler, Arrays.asList(inputs));
         chain.add(BookmarkItem.builder(0, output).recipeId(recipe).type(BookmarkItemType.RESULT)
@@ -1431,7 +1437,7 @@ public final class MachineMarkerChecks {
         return new FluidStack(fluid, amount);
     }
 
-    private static void check(boolean condition, String message) {
+    static void check(boolean condition, String message) {
         if (!condition) {
             throw new AssertionError(message);
         }
