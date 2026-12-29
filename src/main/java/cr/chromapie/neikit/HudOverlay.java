@@ -4,12 +4,10 @@ import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.List;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.resources.I18n;
-import net.minecraft.item.ItemStack;
 
 import org.lwjgl.opengl.GL11;
 
@@ -31,7 +29,6 @@ final class HudOverlay {
     private static final int WORKBENCH = 0x8FC5FF;
     private static final int ICON_COLUMN = OverlayItems.SIZE + 4;
 
-    private static RecipeAnimation preview;
     private static final List<RowText> labels = new ArrayList<>();
     private static Plan displayed;
     private static String heading;
@@ -43,7 +40,6 @@ final class HudOverlay {
     private HudOverlay() {}
 
     static void invalidate() {
-        preview = null;
         displayed = null;
         labels.clear();
     }
@@ -132,48 +128,6 @@ final class HudOverlay {
         }
     }
 
-    private static RecipeAnimation.Frame measurePreview(Plan plan, int width, int available) {
-        if (!Settings.hudPreview || !plan.canPreview() || available <= 0) {
-            preview = null;
-            return null;
-        }
-        if (preview == null || !plan.preview.equals(preview.id)) preview = new RecipeAnimation(plan.preview);
-        preview.advance(Minecraft.getSystemTime());
-        return preview.fit(width, available);
-    }
-
-    // Bookmark-only handlers and unusually tall recipes get a bounded, per-craft ingredient strip.
-    private static int compactHeight(Plan.Step step, int width, int available) {
-        int columns = width / OverlayItems.PITCH;
-        if (columns < 1) return 0;
-        int rows = (step.sortInputs.size() + columns - 1) / columns;
-        return Math.min(Math.min(2, rows), Math.max(0, available / OverlayItems.PITCH)) * OverlayItems.PITCH;
-    }
-
-    private static void drawCompact(FontRenderer font, Plan.Step step, int x, int y, int width, int height) {
-        int columns = width / OverlayItems.PITCH;
-        int cells = columns * (height / OverlayItems.PITCH);
-        int size = step.sortInputs.size();
-        x += (width - Math.min(size, columns) * OverlayItems.PITCH) / 2;
-        for (int i = 0; i < size && i < cells; i++) {
-            int left = x + i % columns * OverlayItems.PITCH;
-            int top = y + i / columns * OverlayItems.PITCH;
-            if (i == cells - 1 && size > cells) {
-                text(font, "+" + (size - i), left, top + 4, OverlayItems.PITCH, MUTED);
-                break;
-            }
-            List<ItemStack> variants = step.sortInputs.get(i);
-            if (variants.isEmpty()) continue;
-            ItemStack item = variants.get(0);
-            String count = item.stackSize > 1 ? ReadableNumberConverter.INSTANCE.toWideReadableForm(item.stackSize) : "";
-            OverlayItems.draw(left, top, item, true, count);
-        }
-    }
-
-    static int previewBudget(int screenHeight, int header, int first, int footer, int overflow) {
-        return Math.max(0, screenHeight - header - first - footer - overflow - PAD);
-    }
-
     static Rectangle draw(FontRenderer font, ScaledResolution resolution, Plan plan) {
         int width = Math.min(Settings.maxWidth, resolution.getScaledWidth());
         int screenHeight = resolution.getScaledHeight();
@@ -184,12 +138,7 @@ final class HudOverlay {
         int total = plan.displaySteps.size();
         int limit = Math.min(total, Settings.maxRows);
         prepareText(plan, font, content, limit);
-        int first = limit == 0 ? 0 : labels.get(0).height;
-        int available = previewBudget(screenHeight, header, first, footer, total > 1 ? line : 0);
-        RecipeAnimation.Frame frame = measurePreview(plan, content, available);
-        int body = frame != null ? frame.height : preview == null ? 0 : compactHeight(plan.focusedStep(), content, available);
-        int previewHeight = body == 0 ? 0 : body + PAD;
-        int height = header + footer + previewHeight;
+        int height = header + footer;
         int rows = 0;
         while (rows < limit) {
             int next = height + labels.get(rows).height;
@@ -224,18 +173,12 @@ final class HudOverlay {
                 Plan.Step step = plan.displaySteps.get(i);
                 RowText row = labels.get(i);
                 if (i == 0 && step == plan.focusedStep()) {
-                    Gui.drawRect(x, top, x + width, top + row.height + previewHeight, 0x12000000 | row.color);
+                    Gui.drawRect(x, top, x + width, top + row.height, 0x12000000 | row.color);
                 } else if (i > 0) {
                     Gui.drawRect(x + PAD, top, x + width - PAD, top + 1, 0x263D6687);
                 }
                 drawStep(font, step, row, x, top, width);
                 top += row.height;
-                if (i == 0 && body > 0) {
-                    if (frame != null) preview.draw(frame, x + (width - frame.width) / 2, top, -1, -1);
-                    else drawCompact(font, step, x + PAD, top, content, body);
-                    GuiContainerManager.enable2DRender();
-                    top += previewHeight;
-                }
             }
             if (hidden > 0) {
                 font.drawStringWithShadow(more, x + PAD, top + 2, MUTED);

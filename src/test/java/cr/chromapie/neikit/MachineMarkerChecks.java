@@ -118,6 +118,7 @@ public final class MachineMarkerChecks {
             RecipeBenchmark.run(translationsForTests());
         }
         checkCraftableMaterialPull();
+        checkPreparationTreeOrder();
         checkRecipeBatches();
         check(WholeRounds.best(Long.MAX_VALUE, n -> n <= 140 ? n : null) == 140,
                 "Round selection terminates at the long limit");
@@ -421,19 +422,16 @@ public final class MachineMarkerChecks {
         for (int width : new int[] {72, 100, 120, 176, 220, 320, 500}) {
             for (int screen : new int[] {160, 240, 360, 480, 1080}) {
                 for (int font : new int[] {8, 9, 12, 14}) {
-                    int footer = font + 4;
-                    int header = font + 10;
-                    int first = 3 * font + 12;
-                    int available = HudOverlay.previewBudget(screen, header, first, footer, footer);
                     int title = MachineRecipePanel.headerHeight(font);
+                    int available = screen - title - 1;
                     for (int height : new int[] {54, 83, 160, 320, 640}) {
                         RecipeAnimation.Frame frame = RecipeAnimation.Frame.fit(166, height, width - 10, available);
                         if (frame == null) {
                             check(available * 3 < height || (width - 10) * 3 < 166, "Compact mode only for tiny previews");
                             continue;
                         }
-                        check(frame.width <= width - 10 && frame.height + header + first + 2 * footer + 5 <= screen
-                                && frame.scale <= 1, "Scaled recipe fits above both footer lines and below the focused row");
+                        check(frame.width <= width - 10 && frame.height + title + 1 <= screen
+                                && frame.scale <= 1, "The full recipe and both lines of the machine panel fit on screen");
                         int x = (width - frame.width) / 2;
                         int y = title + 10;
                         check(frame.contains(x, y, x, y) && !frame.contains(x, y, x, y - 1)
@@ -671,6 +669,87 @@ public final class MachineMarkerChecks {
                 ItemStackAmount.of(Arrays.asList(inventory)), supplies, MachineFluids.EMPTY, "mixer", inventory);
         check(result.size() == 1 && result.getOrDefault(gold, 0) == 5,
                 "Merging a product respects the selected machine and subtracts held stock");
+    }
+
+    private static void checkPreparationTreeOrder() {
+        String press = "gt.recipe.metalbender";
+        String mill = "gt.recipe.wiremill";
+        ItemStack log = new ItemStack(Blocks.log);
+        ItemStack plank = new ItemStack(Blocks.planks);
+        ItemStack stick = new ItemStack(Items.stick);
+        ItemStack iron = new ItemStack(Items.iron_ingot);
+        ItemStack[] inventory = new ItemStack[36];
+        List<BookmarkItem> tree = new ArrayList<>();
+        // A parent can already run one round. It must not outrank a deeper, unfinished branch.
+        addPullRecipe(tree, press, new ItemStack(Items.diamond), 6, stick);
+        addPullRecipe(tree, mill, stick, 1, plank);
+        addPullRecipe(tree, press, plank, 1, log);
+        inventory[9] = stick.copy();
+        ItemStackAmount stock = ItemStackAmount.of(Arrays.asList(new ItemStack(Items.stick, 1),
+                new ItemStack(Blocks.planks, 1), new ItemStack(Blocks.log, 16)));
+        boolean preference = Settings.preferCarried;
+        try {
+            for (boolean prefer : new boolean[] {true, false}) {
+                Settings.preferCarried = prefer;
+                for (String filter : new String[] { null, press }) {
+                    ItemStackAmount result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                            Backpack.count(inventory), stock, MachineFluids.EMPTY, filter, inventory);
+                    check(result.size() == 1 && result.getOrDefault(log, 0) == 3,
+                            "Deepest pending material comes first, without mixing a same-machine parent");
+                }
+            }
+        } finally {
+            Settings.preferCarried = preference;
+        }
+        ItemStackAmount result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                Backpack.count(inventory), stock, MachineFluids.EMPTY, mill, inventory);
+        check(result.size() == 1 && result.getOrDefault(plank, 0) == 1,
+                "A machine filter restricts bottom-up selection to eligible steps");
+        inventory[10] = new ItemStack(Blocks.log, 3);
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                Backpack.count(inventory), stock, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(plank, 0) == 1,
+                "A fully carried bottom step does not prevent the next feasible level");
+        inventory[10] = null;
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                Backpack.count(inventory), ItemStackAmount.of(Collections.singletonList(new ItemStack(Items.stick, 5))),
+                MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(stick, 0) == 5,
+                "Existing intermediates bypass completed levels");
+        tree.clear();
+        // A shallow branch appears first in the bookmark list and has a better backpack score.
+        addPullRecipe(tree, "assemble", new ItemStack(Items.diamond), 2, stick, iron);
+        addPullRecipe(tree, press, iron, 1, new ItemStack(Items.coal, 2));
+        addPullRecipe(tree, mill, stick, 1, plank);
+        addPullRecipe(tree, press, plank, 1, log);
+        inventory[9] = new ItemStack(Items.coal, 1);
+        stock = ItemStackAmount.of(Arrays.asList(new ItemStack(Items.coal, 9), new ItemStack(Blocks.log, 8)));
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                Backpack.count(inventory), stock, MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(log, 0) == 2,
+                "Uneven branches start at the deepest level even when a shallower machine matches");
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                Backpack.count(inventory), ItemStackAmount.of(Collections.singletonList(new ItemStack(Items.coal, 9))),
+                MachineFluids.EMPTY, null, inventory);
+        check(result.size() == 1 && result.getOrDefault(new ItemStack(Items.coal), 0) == 3,
+                "An unavailable deepest branch does not block another feasible branch");
+
+        // Planks feed both the final product and its stick component. Count both demands
+        // at the deeper occurrence and group the sibling with the same setup only.
+        tree.clear();
+        ItemStack gold = new ItemStack(Items.gold_ingot);
+        ItemStack sand = new ItemStack(Blocks.sand);
+        addPullRecipe(tree, "assemble", new ItemStack(Items.diamond), 2, plank, stick, iron);
+        addPullRecipe(tree, press, plank, 1, log);
+        addPullRecipe(tree, press, iron, 1, new ItemStack(Items.coal, 2));
+        addPullRecipe(tree, mill, stick, 1, plank, gold);
+        addPullRecipe(tree, press, gold, 1, sand);
+        stock = ItemStackAmount.of(Arrays.asList(new ItemStack(Items.coal, 9), new ItemStack(Blocks.log, 8),
+                new ItemStack(Blocks.sand, 10)));
+        result = CraftableMaterialPull.selectRecipe(new MaterialChain(tree, Collections.emptySet()),
+                Backpack.count(inventory), stock, MachineFluids.EMPTY, press, inventory);
+        check(result.size() == 2 && result.getOrDefault(log, 0) == 4 && result.getOrDefault(sand, 0) == 2,
+                "Shared components inherit the deepest use and group only with siblings on that level");
     }
 
     private static void checkCraftableMaterialPull() {

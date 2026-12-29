@@ -48,7 +48,6 @@ final class Settings {
     static boolean hudEnabled;
     static boolean statusLabels = true;
     static boolean nextInput = true;
-    static boolean hudPreview = true;
     static boolean inventoryPreview = true;
     static boolean machinePreview = true;
     static boolean rotateBatch = true;
@@ -102,8 +101,9 @@ final class Settings {
         file.getCategory(HUD).setLanguageKey(KEY + HUD)
                 .setPropertyOrder(Arrays.asList("enabled", "corner", "offsetX", "offsetY", "maxRows", "maxWidth",
                         "showReusableItems", "statusLabels", "nextInput"));
+        if (file.hasKey(PREVIEWS, "hudPreview")) file.getCategory(PREVIEWS).remove("hudPreview");
         file.getCategory(PREVIEWS).setLanguageKey(KEY + PREVIEWS)
-                .setPropertyOrder(Arrays.asList("hudPreview", "inventoryPreview", "machinePreview", "rotateBatch", "rotationSeconds"));
+                .setPropertyOrder(Arrays.asList("inventoryPreview", "machinePreview", "rotateBatch", "rotationSeconds"));
         file.getCategory(LAN).setLanguageKey(KEY + LAN).setPropertyOrder(Arrays.asList("enabled", "port"));
         if (file.hasKey(MACHINES, "manualAssign")) file.getCategory(MACHINES).remove("manualAssign");
         file.getCategory(MACHINES).setLanguageKey(KEY + MACHINES)
@@ -122,14 +122,13 @@ final class Settings {
     static void sync() {
         nextInput = option(HUD, "nextInput", "Show the first missing ingredient for one craft.");
         statusLabels = option(HUD, "statusLabels", "Show status badges and side bars on tracker rows.");
-        hudPreview = option(PREVIEWS, "hudPreview", "Show a detailed recipe in the tracker.");
         inventoryPreview = option(PREVIEWS, "inventoryPreview", "Show complete recipes beside the player inventory.");
         machinePreview = option(PREVIEWS, "machinePreview", "Replace bookmarks at matching machines with a recipe.");
         rotateBatch = option(PREVIEWS, "rotateBatch", "Cycle through compatible products. Hover to pause.");
         rotationSeconds = file.getInt("rotationSeconds", PREVIEWS, 4, 2, 30,
                 "Seconds per recipe.", KEY + "previews.rotationSeconds");
         batchMachines = option(PREPARATION, "batchMachines", "Group compatible single-input GregTech recipes.");
-        preferCarried = option(PREPARATION, "preferCarried", "Prefer recipes matching items already carried.");
+        preferCarried = option(PREPARATION, "preferCarried", "Prefer carried ingredients within the same crafting tree level.");
         splitStacks = option(PREPARATION, "splitStacks", "Split the exact load when sorting. Requires free slots.");
         inventoryHints = option(MACHINES, "inventoryHints", "Highlight required items in the player inventory.");
         animatedFrame = option(MACHINES, "animatedFrame", "Draw moving outlines around highlighted items.");

@@ -2,6 +2,7 @@ package cr.chromapie.neikit;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -192,27 +193,39 @@ public final class CraftableMaterialPull {
         PhysicalStock stock = new PhysicalStock(chain);
         StackInfo.pauseItemDamageSound(true);
         try {
-            if (inventory != null && Settings.preferCarried && !player.isEmpty()) {
-                // Score against the backpack alone, before adding staged stock. Stable ties keep tree order.
+            if (inventory == null) {
+                // Pulling missing stock from external storage still covers the whole tree.
+                for (RecipeId recipe : order) stock.reserve(recipe, pending.get(recipe));
+                return stock.materials(stock.reserved);
+            }
+
+            Map<RecipeId, Integer> depths = withdrawalDepths(chain, order);
+            // Apply the filter after measuring the whole tree. Intervening machines still
+            // determine which of two recipes for the selected machine comes first.
+            if (machine != null) order.removeIf(recipe -> !machine.equals(recipe.getHandlerName()));
+            Comparator<RecipeId> priority = Comparator.<RecipeId>comparingInt(depths::get).reversed();
+            if (Settings.preferCarried && !player.isEmpty()) {
                 PhysicalStock carried = new PhysicalStock(player, Collections.emptyMap());
                 Map<RecipeId, Double> scores = new HashMap<>();
                 for (RecipeId recipe : order) {
-                    if (machine != null && !machine.equals(recipe.getHandlerName())) continue;
                     scores.put(recipe, carried.match(recipe, chain.inputs(recipe)).score());
                 }
-                order.sort(java.util.Comparator.comparingDouble((RecipeId id) -> scores.getOrDefault(id, 0D)).reversed());
+                priority = priority.thenComparing(Comparator.<RecipeId>comparingDouble(scores::get).reversed());
             }
+            order.sort(priority);
             // NEI has already combined shared downstream demand in each recipe multiplier.
             // All compatible recipes share the same reservation, including the last free backpack slot.
             RecipeId picked = null;
             Reservation empty = stock.reserved;
             Map<RecipeId, Reservation> covered = new LinkedHashMap<>();
+            int level = -1;
             for (RecipeId recipe : order) {
-                if (inventory == null) {
-                    stock.reserve(recipe, pending.get(recipe));
-                    continue;
+                if (depths.get(recipe) != level) {
+                    // One click can combine siblings, never a component and its parent.
+                    if (picked != null) break;
+                    level = depths.get(recipe);
+                    covered.clear();
                 }
-                if (machine != null && !machine.equals(recipe.getHandlerName())) continue;
                 if (picked != null) {
                     if (canShare(chain, picked, recipe)) stock.fitRounds(recipe, pending.get(recipe), inventory);
                     continue;
@@ -237,6 +250,24 @@ public final class CraftableMaterialPull {
             StackInfo.pauseItemDamageSound(false);
         }
         return stock.materials(stock.reserved);
+    }
+
+    // The dependency walk emits producers before consumers. Traverse it backwards
+    // so a shared component inherits its deepest path from any unfinished output.
+    private static Map<RecipeId, Integer> withdrawalDepths(MaterialChain chain, List<RecipeId> order) {
+        Map<RecipeId, Integer> depth = new HashMap<>();
+        for (RecipeId recipe : order) depth.put(recipe, 0);
+        for (int i = order.size() - 1; i >= 0; i--) {
+            RecipeId recipe = order.get(i);
+            int next = depth.get(recipe) + 1;
+            for (BookmarkItem input : chain.inputs(recipe)) {
+                BookmarkItem producer = chain.preferredItems.get(input);
+                if (producer != null && !recipe.equals(producer.recipeId) && depth.containsKey(producer.recipeId)) {
+                    depth.merge(producer.recipeId, next, Math::max);
+                }
+            }
+        }
+        return depth;
     }
 
     private static boolean canShare(MaterialChain chain, RecipeId first, RecipeId next) {
