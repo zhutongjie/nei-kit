@@ -117,8 +117,16 @@ public final class CraftableMaterialPull {
                         recipe -> selectedRecipe = recipe)
                 : select(chain, held, source, fluids);
         if (materials.isEmpty()) {
+            Diagnostics.info("Pull no_batch source=" + (taking ? "preparation" : "storage") + " filter=" + machine);
             if (taking) PreparationClient.notice("no_batch");
             return;
+        }
+        Diagnostics.info("Pull source=" + (taking ? "preparation" : "storage") + " types=" + materials.size()
+                + " mainOnly=" + (taking && Settings.mainInventoryOnly));
+        if (Diagnostics.detailed()) {
+            for (ItemStack stack : materials.values()) {
+                Diagnostics.detail("Pull item=" + Diagnostics.item(stack) + " count=" + stack.stackSize);
+            }
         }
         if (taking ? PreparationClient.pullRound(gui, materials, selectedRecipe, held, source)
                 : Preparation.enabled && PreparationClient.pull(gui, materials)) {
@@ -352,9 +360,15 @@ public final class CraftableMaterialPull {
         boolean fitRounds(RecipeId recipe, long maximum, ItemStack[] inventory) {
             Reservation candidate = WholeRounds.best(maximum, count -> {
                 Reservation attempt = tryReserve(recipe, count);
-                return attempt != null && cr.chromapie.neikit.preparation.StockMoves.fits(inventory, materials(attempt))
+                return attempt != null && cr.chromapie.neikit.preparation.StockMoves.fits(inventory, materials(attempt),
+                        Settings.mainInventoryOnly)
                         ? attempt : null;
             });
+            if (Diagnostics.detailed()) {
+                Diagnostics.detail("Batch machine=" + recipe.getHandlerName() + " output=" + Diagnostics.item(recipe.getResult())
+                        + " planned=" + maximum + " fit=" + (candidate == null ? 0 : candidate.rounds)
+                        + (candidate == null ? missing ? " missing_inputs" : " no_room" : ""));
+            }
             if (candidate == null) return false;
             reserved = candidate;
             return true;

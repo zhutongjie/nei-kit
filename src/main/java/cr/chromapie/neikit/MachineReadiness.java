@@ -242,9 +242,9 @@ final class MachineReadiness {
             originalItem = originalFluid == null ? ingredient.itemStack : null;
             for (ItemStack variant : ingredient.permutations.values()) {
                 FluidStack fluid = StackInfo.isFluidDisplayItem(variant) ? StackInfo.getFluid(variant) : null;
-                if (fluid == null) {
+                if (originalItem != null && fluid == null) {
                     items.add(variant);
-                } else {
+                } else if (originalFluid != null && fluid != null) {
                     fluids.add(fluid);
                 }
             }
@@ -253,7 +253,10 @@ final class MachineReadiness {
         boolean matches(ItemStack stack) {
             if (stack == null) return false;
             for (int i = 0; i < items.size(); i++) {
-                if (NEIClientUtils.areStacksSameTypeCraftingWithNBT(items.get(i), stack)) return true;
+                ItemStack variant = items.get(i);
+                if (variant.getItem() != stack.getItem()) continue;
+                if (StackInfo.isFluidContainer(variant) ? StackInfo.equalItemAndNBT(variant, stack, true)
+                        : NEIClientUtils.areStacksSameTypeCraftingWithNBT(variant, stack)) return true;
             }
             return false;
         }

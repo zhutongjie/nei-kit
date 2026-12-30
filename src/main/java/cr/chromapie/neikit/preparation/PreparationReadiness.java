@@ -104,6 +104,12 @@ final class PreparationReadiness {
         return taken;
     }
 
+    int[] depositCounts(ItemStack[] inventory, ItemStack[] staged) {
+        if (grid == null || grid.getGroup(groupId) != group || group.crafting == null) return null;
+        List<BookmarkItem> chain = new ArrayList<>(new TreeMap<>(grid.createChainItems(groupId)).values());
+        return new Demand(chain, group.collapsedRecipes).depositCounts(inventory, staged);
+    }
+
     Map<Integer, Map<RecipeId, Long>> fluidUses() {
         return demand == null ? Collections.emptyMap() : demand.fluidUses;
     }
@@ -219,6 +225,24 @@ final class PreparationReadiness {
                     }
                 }
             });
+        }
+
+        // Reuse the same grouping as the preparation screen. Assign existing stock first,
+        // then only the portions of the main inventory that fill outstanding input slots.
+        int[] depositCounts(ItemStack[] inventory, ItemStack[] staged) {
+            int[] counts = new int[Backpack.SIZE - Backpack.HOTBAR];
+            ItemStack[] combined = Arrays.copyOf(staged, staged.length + counts.length);
+            System.arraycopy(inventory, Backpack.HOTBAR, combined, staged.length, counts.length);
+            count(new ItemStackAmount(), Arrays.asList(combined), MachineFluids.EMPTY, Collections.emptyList());
+            for (PreparationLayout.Cell[] page : PreparationLayout.build(combined, 0, recipeIngredients,
+                    Collections.emptyList(), fluidUses)) {
+                for (PreparationLayout.Cell cell : page) {
+                    if (cell == null || cell.recipe == null || cell.source < staged.length) continue;
+                    int index = cell.source - staged.length;
+                    counts[index] = Math.min(cell.stack.stackSize, counts[index] + cell.amount);
+                }
+            }
+            return counts;
         }
 
         void count(ItemStackAmount held, List<ItemStack> staged, MachineFluids fluids, List<PreparationLayout.Credit> taken) {

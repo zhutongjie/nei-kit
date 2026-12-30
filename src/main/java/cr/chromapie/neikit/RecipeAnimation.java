@@ -39,6 +39,7 @@ final class RecipeAnimation {
 
     private void disable(RuntimeException failure) {
         widget = null;
+        Diagnostics.failure("Preview machine=" + id.getHandlerName(), failure);
         NeiKit.LOG.warn("Cannot show NEI animation for {}", id.getHandlerName(), failure);
     }
 

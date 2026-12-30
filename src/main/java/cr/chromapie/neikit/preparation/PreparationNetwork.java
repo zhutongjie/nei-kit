@@ -11,11 +11,14 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.network.NetHandlerPlayServer;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.network.play.server.S2FPacketSetSlot;
+import net.minecraft.util.ChatComponentTranslation;
 
 import com.gtnewhorizon.gtnhlib.network.base.IPacket;
 import com.gtnewhorizon.gtnhlib.network.base.NetworkChannel;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
+import cr.chromapie.neikit.Backpack;
+import cr.chromapie.neikit.Diagnostics;
 import io.netty.buffer.Unpooled;
 
 public final class PreparationNetwork {
@@ -27,7 +30,7 @@ public final class PreparationNetwork {
     private PreparationNetwork() {}
 
     static void initialize() {
-        CHANNEL.toServer(Subscribe.INSTANCE);
+        CHANNEL.toServer(new Subscribe());
         CHANNEL.toServer(new Pull());
         CHANNEL.toServer(new Workbench());
         CHANNEL.toClient(new Stock());
@@ -35,6 +38,7 @@ public final class PreparationNetwork {
         CHANNEL.toServer(new Take());
         CHANNEL.toServer(new SortInventory());
         CHANNEL.toClient(new TakeResult());
+        CHANNEL.toServer(new Deposit());
     }
 
     static boolean send(IPacket packet) {
@@ -44,6 +48,7 @@ public final class PreparationNetwork {
             packet.encode(buffer);
             if (buffer.writerIndex() + 1 > CLIENT_PAYLOAD_LIMIT) return false;
         } catch (IOException e) {
+            Diagnostics.failure("Preparation encode " + packet.getClass().getSimpleName(), e);
             return false;
         } finally {
             buffer.release();
@@ -52,26 +57,100 @@ public final class PreparationNetwork {
         return true;
     }
 
-    static void sendStock(EntityPlayerMP player, int capacity, List<SlotUpdate> changes, boolean reset) {
+    static void sendStock(EntityPlayerMP player, int capacity, List<SlotUpdate> changes, boolean reset, long syncId) {
         for (int start = 0; start < changes.size() || start == 0; start += STOCK_BATCH) {
             int end = Math.min(changes.size(), start + STOCK_BATCH);
             CHANNEL.sendTo(new Stock(capacity, reset && start == 0, end == changes.size(),
-                    changes.subList(start, end)), player);
+                    changes.subList(start, end), syncId), player);
         }
     }
 
     public static final class Subscribe implements IPacket {
-        static final Subscribe INSTANCE = new Subscribe();
+        boolean mainOnly;
+
+        public Subscribe() {}
+
+        Subscribe(boolean mainOnly) {
+            this.mainOnly = mainOnly;
+        }
 
         @Override
-        public void encode(PacketBuffer buf) {}
+        public void encode(PacketBuffer buf) {
+            buf.writeBoolean(mainOnly);
+        }
 
         @Override
-        public void decode(PacketBuffer buf) {}
+        public void decode(PacketBuffer buf) {
+            // Older clients sent an empty subscription.
+            mainOnly = buf.isReadable() && buf.readBoolean();
+        }
 
         @Override
         public IPacket executeServer(NetHandlerPlayServer handler) {
-            PreparationStock.of(handler.playerEntity).subscribe(handler.playerEntity);
+            PreparationStock.of(handler.playerEntity).subscribe(handler.playerEntity, mainOnly);
+            Diagnostics.info("Preparation subscribed mainOnly=" + mainOnly);
+            return null;
+        }
+    }
+
+    public static final class Deposit implements IPacket {
+        private int window;
+        long syncId;
+        final int[] counts = new int[Backpack.SIZE - Backpack.HOTBAR];
+        final ItemStack[] expected = new ItemStack[counts.length];
+
+        public Deposit() {}
+
+        Deposit(int window, long syncId, ItemStack[] inventory, int[] amounts) {
+            this.window = window;
+            this.syncId = syncId;
+            for (int i = 0; i < counts.length; i++) {
+                counts[i] = amounts[i];
+                if (counts[i] > 0) expected[i] = inventory[Backpack.HOTBAR + i].copy();
+            }
+        }
+
+        @Override
+        public void encode(PacketBuffer buf) throws IOException {
+            buf.writeByte(window).writeLong(syncId);
+            for (int i = 0; i < counts.length; i++) {
+                buf.writeInt(counts[i]);
+                if (counts[i] > 0) buf.writeItemStackToBuffer(expected[i]);
+            }
+        }
+
+        @Override
+        public void decode(PacketBuffer buf) throws IOException {
+            window = buf.readUnsignedByte();
+            syncId = buf.readLong();
+            for (int i = 0; i < counts.length; i++) {
+                counts[i] = buf.readInt();
+                expected[i] = counts[i] > 0 ? buf.readItemStackFromBuffer() : null;
+            }
+        }
+
+        @Override
+        public IPacket executeServer(NetHandlerPlayServer handler) {
+            EntityPlayerMP player = handler.playerEntity;
+            Container open = player.openContainer;
+            if (open != player.inventoryContainer && !(open instanceof PreparationContainer)) return null;
+            if (open.windowId != window || !player.isEntityAlive() || player.inventory.getItemStack() != null
+                    || !open.canInteractWith(player) || !open.isPlayerNotUsingContainer(player)) return null;
+            PreparationStock stock = PreparationStock.of(player);
+            if (!stock.subscribed()) return null;
+            stock.sync(player);
+            int moved = stock.syncId == syncId ? stock.deposit(player.inventory.mainInventory, counts, expected) : -1;
+            Diagnostics.info("Deposit sync=" + syncId + " result=" + (moved > 0 ? "stored count=" + moved
+                    : moved == 0 ? "full" : stock.syncId != syncId ? "stock_changed" : "inventory_changed"));
+            if (moved > 0) {
+                player.inventory.markDirty();
+                open.detectAndSendChanges();
+                stock.noteStored(moved);
+                stock.sync(player);
+            } else {
+                player.addChatMessage(new ChatComponentTranslation(moved == 0
+                        ? "neikit.preparation.deposit_full" : "neikit.preparation.deposit_changed"));
+            }
             return null;
         }
     }
@@ -124,8 +203,11 @@ public final class PreparationNetwork {
             if (container.windowId != window || !player.isEntityAlive() || player.inventory.getItemStack() != null
                     || !container.canInteractWith(player) || !container.isPlayerNotUsingContainer(player)) return null;
             if (StockMoves.reorder(player.inventory.mainInventory, order, expected, counts)) {
+                Diagnostics.info("Sort accepted split=" + (counts != null));
                 player.inventory.markDirty();
                 container.detectAndSendChanges();
+            } else {
+                Diagnostics.info("Sort rejected inventory_or_order_changed");
             }
             return null;
         }
@@ -255,6 +337,7 @@ public final class PreparationNetwork {
                 taken = container.stock.takeSlice(player, source, expected, amount, mode, button);
             }
             CHANNEL.sendTo(new TakeResult(window, requestId, taken), player);
+            Diagnostics.detail("Manual take requested=" + amount + " moved=" + taken + " mode=" + mode);
             if (taken > 0) {
                 open.detectAndSendChanges();
                 if (mode == 0 || mode == 6) {
@@ -311,13 +394,15 @@ public final class PreparationNetwork {
 
     public static final class Stock implements IPacket {
         int capacity;
+        long syncId;
         boolean reset;
         boolean last;
         List<SlotUpdate> slots;
 
         public Stock() {}
 
-        private Stock(int capacity, boolean reset, boolean last, List<SlotUpdate> slots) {
+        private Stock(int capacity, boolean reset, boolean last, List<SlotUpdate> slots, long syncId) {
+            this.syncId = syncId;
             this.capacity = capacity;
             this.reset = reset;
             this.last = last;
@@ -331,6 +416,7 @@ public final class PreparationNetwork {
                 buf.writeShort(slot.index);
                 buf.writeItemStackToBuffer(slot.stack);
             }
+            if (last) buf.writeLong(syncId);
         }
 
         @Override
@@ -346,6 +432,7 @@ public final class PreparationNetwork {
                 if (index >= PreparationStock.SIZE) throw new IOException("Invalid preparation slot");
                 slots.add(new SlotUpdate(index, buf.readItemStackFromBuffer()));
             }
+            syncId = last && buf.isReadable() ? buf.readLong() : 0;
         }
 
         @Override

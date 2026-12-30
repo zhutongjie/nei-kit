@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -15,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import net.minecraft.client.resources.LanguageManager;
@@ -29,6 +32,7 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.world.ChunkPosition;
 import net.minecraftforge.fluids.Fluid;
+import net.minecraftforge.fluids.FluidContainerRegistry;
 import net.minecraftforge.fluids.FluidRegistry;
 import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.fluids.ItemFluidContainer;
@@ -141,6 +145,7 @@ public final class MachineMarkerChecks {
         checkInputHints();
         checkFavorites();
         checkRecipeTabs();
+        checkDiagnostics();
         checkSetupSuggestions();
         checkCoverTools();
         checkInputIcons();
@@ -914,7 +919,73 @@ public final class MachineMarkerChecks {
         result = CraftableMaterialPull.select(new MaterialChain(chain, Collections.emptySet()), held, source, fluids);
         check(result.size() == 1 && result.getOrDefault(gold, 0) == 1,
                 "Fluid already in a mixer removes the need to pull inputs for its upstream fluid producer");
-        PreparationLayoutChecks.checkFluidShares(can, fluids);
+        Item cell = new ItemFluidContainer(0, 1000);
+        Item.itemRegistry.addObject(23101, "neikit:test_cell", cell);
+        ItemStack filledCell = new ItemStack(cell);
+        FluidContainerRegistry.registerFluidContainer(stock(FluidRegistry.WATER, 1000), filledCell,
+                new ItemStack(cell, 1, 1));
+        PreparationLayoutChecks.checkFluidShares(can, fluids, filledCell);
+        checkCellInputs(filledCell, can, half);
+    }
+
+    private static void checkCellInputs(ItemStack cell, ItemStack can, MachineSnapshot tank) {
+        ItemStack pair = cell.copy();
+        pair.stackSize = 2;
+        ItemStack bucket = new ItemStack(Items.water_bucket);
+        ItemStack water = ItemFluidDisplay.createStack(FluidRegistry.WATER, 1000);
+        ItemStackAmount held = ItemStackAmount.of(Arrays.asList(can, bucket));
+        ItemStackAmount staged = new ItemStackAmount();
+        List<BookmarkItem> chain = new ArrayList<>();
+        addPullRecipe(chain, "item.iron_ingot.name", new ItemStack(Items.diamond), 1, pair);
+        BookmarkItem input = chain.get(1);
+        input.permutations = BookmarkItem.Builder.generatePermutations(can);
+        check(!MaterialChain.matchesForm(BookmarkItem.of(-1, can), input)
+                        && !MaterialChain.matchesForm(BookmarkItem.of(-1, water), input)
+                        && MaterialChain.matchesForm(BookmarkItem.of(-1, cell), input),
+                "A collapsed NEI fluid key cannot turn the original cell into a canister or a fluid display");
+        addPullRecipe(chain, "item.iron_ingot.name", new ItemStack(Items.paper), 1, new ItemStack(Items.coal));
+        PlanSolver solver = new PlanSolver(chain, Collections.emptySet());
+        Plan.Step step = diamondStep(solver.calculate(held, staged));
+        check(step.status == Plan.Status.WAITING && step.machineDemands.get(0).shortfall == 2
+                        && step.carriedCrafts == 0,
+                "A canister and bucket containing enough water cannot pay for two water cells");
+        check(step.sortInputs.get(0).get(0).stackSize == 2,
+                "Sort physical cell counts without a second conversion from millibuckets");
+        staged.add(cell);
+        step = diamondStep(solver.calculate(held, staged));
+        check(step.status == Plan.Status.WAITING && step.machineDemands.get(0).shortfall == 1,
+                "One staged cell leaves one missing regardless of other water");
+        staged.add(cell);
+        step = diamondStep(solver.calculate(held, staged));
+        check(step.status == Plan.Status.STAGED && step.machineDemands.get(0).staged == 2,
+                "The tracker credits only the real cells in preparation");
+        ItemStackAmount result = CraftableMaterialPull.select(new MaterialChain(chain, Collections.emptySet()),
+                held, staged, new MachineFluids(Collections.singletonMap("item.iron_ingot.name", Collections.singletonList(tank))));
+        check(result.size() == 1 && result.getOrDefault(cell, 0) == 2,
+                "Pull both cells even when tank and backpack water are available");
+        InputAllocation loading = new InputAllocation(Arrays.asList(can, bucket, pair), null);
+        loading.allocate(machine(directDualPort(LEFT, Collections.emptyList(), Collections.singletonList(stock(FluidRegistry.WATER, 1500)))), null, Collections.singletonList(step));
+        check(loading.hints.size() == 1 && loading.hints.containsKey(pair),
+                "Only the matching physical cell stack is highlighted");
+
+        chain.clear();
+        addPullRecipe(chain, "item.iron_ingot.name", new ItemStack(Items.diamond), 1, water, cell);
+        addPullRecipe(chain, "item.iron_ingot.name", new ItemStack(Items.paper), 1, new ItemStack(Items.coal));
+        held = ItemStackAmount.of(Arrays.asList(cell, can));
+        step = diamondStep(new PlanSolver(chain, Collections.emptySet()).calculate(held, new ItemStackAmount()));
+        check(step.status == Plan.Status.READY && step.carriedCrafts == 1 && step.sortInputs.size() == 1,
+                "Reserve an explicit cell before allocating loose water even when water is listed first");
+        chain.clear();
+        addPullRecipe(chain, "item.iron_ingot.name", new ItemStack(Items.diamond), 1, cell);
+        addPullRecipe(chain, "pump", water, 1, new ItemStack(Items.emerald));
+        MaterialChain dependencies = new MaterialChain(chain, Collections.emptySet());
+        check(!dependencies.preferredItems.containsKey(dependencies.recipeIngredients.get(0)),
+                "Producing tank water cannot supply a consuming recipe's water cell");
+        addPullRecipe(chain, "canner", cell, 1, new ItemStack(Items.redstone));
+        dependencies = new MaterialChain(chain, Collections.emptySet());
+        BookmarkItem producer = dependencies.preferredItems.get(dependencies.recipeIngredients.get(0));
+        check(producer != null && "canner".equals(producer.recipeId.getHandlerName()),
+                "An actual water cell producer remains linked even when a water producer is also available");
     }
 
     private static MachineFluids mixer(MachineSnapshot... machines) {
@@ -1175,6 +1246,8 @@ public final class MachineMarkerChecks {
         check(Settings.recipeTabs.order.equals(Collections.singletonList("b")) && Settings.recipeTabs.isHidden("a")
                 && Settings.recipeTabs.tail.isEmpty(), "Older tab settings load with the native tail order");
         check(Settings.showReusableItems, "Reusable items are visible by default");
+        check(Settings.mainInventoryOnly && Settings.depositRecipeOnly,
+                "Existing configs protect the hotbar and surplus inventory by default");
         check(Settings.rotationSeconds == 4 && Settings.splitStacks && Settings.batchMachines && Settings.nextInput
                 && Settings.inventoryPreview && Settings.machinePreview && Settings.tintPercent == 67,
                 "Existing configs gain independent controls with compatible defaults");
@@ -1189,6 +1262,59 @@ public final class MachineMarkerChecks {
         check(!Settings.splitStacks && !Settings.machinePreview && Settings.inventoryPreview && Settings.rotationSeconds == 7,
                 "Changing preview and sorting options persists independently");
         check(Settings.recipeTabs.sameAs(rules), "The tab lists and visibility survive a configuration reload");
+    }
+
+    private static void checkDiagnostics() throws IOException {
+        Path folder = Files.createTempDirectory("neikit-log-test");
+        Path current = folder.resolve("neikit.log");
+        Path previous = folder.resolve("neikit.1.log");
+        try {
+            Diagnostics.LogFile log = new Diagnostics.LogFile(folder, 10, true);
+            log.append("水单元");
+            log.append("1234");
+            log.append("5678");
+            check(Files.size(previous) == 10 && Files.size(current) == 10,
+                    "Rotate before UTF-8 bytes overflow the log and keep an exactly full file");
+            log.append("new");
+            check(Files.readAllLines(previous, StandardCharsets.UTF_8).equals(Arrays.asList("1234", "5678"))
+                            && Files.size(current) == 4 && folder.toFile().list().length == 2,
+                    "After repeated rotations only the two latest log files remain");
+            new Diagnostics.LogFile(folder, 3, false).append("ok");
+            check(!Files.exists(previous) && Files.size(current) == 3,
+                    "Shrinking the log limit also limits pre-existing files");
+            Diagnostics.initialize(folder.resolve("config").toFile(), "CLIENT");
+            Diagnostics.configure(Settings.file);
+            Diagnostics.detail("hidden_event");
+            Diagnostics.info("withdrawal\nrequest");
+            ThreadPoolExecutor writer = ReflectionHelper.getPrivateValue(Diagnostics.class, null, "WRITER");
+            writer.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            Path active = folder.resolve("logs/neikit.log");
+            String first = new String(Files.readAllBytes(active), StandardCharsets.UTF_8);
+            check(first.contains("withdrawal request") && !first.contains("hidden_event"),
+                    "Basic logging writes one line per event without verbose diagnostics");
+            Settings.file.getCategory(Diagnostics.CATEGORY).get("detailed").set(true);
+            Diagnostics.configure(Settings.file);
+            ItemStack stack = new ItemStack(Items.iron_ingot);
+            stack.setStackDisplayName("private_name");
+            Diagnostics.detail("matched item=" + Diagnostics.item(stack));
+            writer.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            Settings.file.getCategory(Diagnostics.CATEGORY).get("enabled").set(false);
+            Diagnostics.configure(Settings.file);
+            Diagnostics.info("disabled_event");
+            writer.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            String second = new String(Files.readAllBytes(active), StandardCharsets.UTF_8);
+            check(second.contains("matched item=minecraft:iron_ingot@0") && !second.contains("private_name")
+                            && !second.contains("disabled_event"),
+                    "Verbose diagnostics omit display NBT and logging can be disabled live");
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        } finally {
+            Files.deleteIfExists(folder.resolve("logs/neikit.log"));
+            Files.deleteIfExists(folder.resolve("logs"));
+            Files.deleteIfExists(previous);
+            Files.deleteIfExists(current);
+            Files.deleteIfExists(folder);
+        }
     }
 
     private static void checkSetupSuggestions() {

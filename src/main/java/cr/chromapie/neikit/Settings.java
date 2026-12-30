@@ -53,6 +53,8 @@ final class Settings {
     static boolean rotateBatch = true;
     static int rotationSeconds = 4;
     static boolean batchMachines = true;
+    static boolean mainInventoryOnly;
+    static boolean depositRecipeOnly = true;
     static boolean preferCarried = true;
     static boolean splitStacks = true;
     static boolean inventoryHints = true;
@@ -112,7 +114,8 @@ final class Settings {
         file.getCategory(RECIPE_TABS).setLanguageKey(KEY + RECIPE_TABS)
                 .setPropertyOrder(Arrays.asList(TAB_ORDER, TAB_TAIL, TAB_HIDDEN));
         file.getCategory(PREPARATION).setLanguageKey(KEY + PREPARATION)
-                .setPropertyOrder(Arrays.asList(PULL_PRIORITY, "batchMachines", "preferCarried", "splitStacks"));
+                .setPropertyOrder(Arrays.asList(PULL_PRIORITY, "mainInventoryOnly", "depositRecipeOnly",
+                        "batchMachines", "preferCarried", "splitStacks"));
     }
 
     private static boolean option(String category, String name, String description) {
@@ -120,6 +123,7 @@ final class Settings {
     }
 
     static void sync() {
+        Diagnostics.configure(file);
         nextInput = option(HUD, "nextInput", "Show the first missing ingredient for one craft.");
         statusLabels = option(HUD, "statusLabels", "Show status badges and side bars on tracker rows.");
         inventoryPreview = option(PREVIEWS, "inventoryPreview", "Show complete recipes beside the player inventory.");
@@ -127,6 +131,10 @@ final class Settings {
         rotateBatch = option(PREVIEWS, "rotateBatch", "Cycle through compatible products. Hover to pause.");
         rotationSeconds = file.getInt("rotationSeconds", PREVIEWS, 4, 2, 30,
                 "Seconds per recipe.", KEY + "previews.rotationSeconds");
+        mainInventoryOnly = option(PREPARATION, "mainInventoryOnly",
+                "Withdraw preparation materials into the 27 main inventory slots only. Leave hotbar stacks untouched.");
+        depositRecipeOnly = option(PREPARATION, "depositRecipeOnly",
+                "Limit the deposit key to materials required by the tracked tree. Otherwise store the entire main inventory.");
         batchMachines = option(PREPARATION, "batchMachines", "Group compatible single-input GregTech recipes.");
         preferCarried = option(PREPARATION, "preferCarried", "Prefer carried ingredients within the same crafting tree level.");
         splitStacks = option(PREPARATION, "splitStacks", "Split the exact load when sorting. Requires free slots.");

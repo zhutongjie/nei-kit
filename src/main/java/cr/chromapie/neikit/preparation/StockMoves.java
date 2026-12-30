@@ -27,18 +27,26 @@ public final class StockMoves {
     }
 
     public static boolean fits(ItemStack[] inventory, codechicken.nei.ItemStackAmount materials) {
+        return fits(inventory, materials, false);
+    }
+
+    public static boolean fits(ItemStack[] inventory, codechicken.nei.ItemStackAmount materials, boolean mainOnly) {
         ItemStack[] snapshot = inventory.clone();
         for (ItemStack stack : materials.values()) {
-            if (!StockMoves.storeInPlayer(snapshot, stack, 64)) return false;
+            if (!storeInPlayer(snapshot, stack, 64, mainOnly)) return false;
         }
         return true;
     }
 
     static int playerRoom(ItemStack[] slots, ItemStack stack, int inventoryLimit) {
+        return playerRoom(slots, stack, inventoryLimit, false);
+    }
+
+    static int playerRoom(ItemStack[] slots, ItemStack stack, int inventoryLimit, boolean mainOnly) {
         int count = 0;
         int limit = Math.min(inventoryLimit, limit(stack));
         int end = Backpack.size(slots);
-        for (int i = 0; i < end; i++) {
+        for (int i = mainOnly ? Backpack.HOTBAR : 0; i < end; i++) {
             ItemStack current = slots[i];
             if (current == null) {
                 count += limit;
@@ -53,12 +61,17 @@ public final class StockMoves {
         return playerRoom(inventory.mainInventory, stack, inventory.getInventoryStackLimit());
     }
 
-    /** Inserts into a snapshot without mutating any of the stack objects shared with the real inventory. */
     static boolean storeInPlayer(ItemStack[] slots, ItemStack stack, int inventoryLimit) {
+        return storeInPlayer(slots, stack, inventoryLimit, false);
+    }
+
+    /** Inserts into a snapshot without mutating any of the stack objects shared with the real inventory. */
+    static boolean storeInPlayer(ItemStack[] slots, ItemStack stack, int inventoryLimit, boolean mainOnly) {
         int remaining = stack.stackSize;
         int limit = Math.min(inventoryLimit, limit(stack));
+        int start = mainOnly ? Backpack.HOTBAR : 0;
         int end = Backpack.size(slots);
-        for (int i = 0; i < end && remaining > 0; i++) {
+        for (int i = start; i < end && remaining > 0; i++) {
             ItemStack current = slots[i];
             if (sameItem(stack, current) && current.stackSize < limit) {
                 int count = Math.min(remaining, limit - current.stackSize);
@@ -66,7 +79,7 @@ public final class StockMoves {
                 remaining -= count;
             }
         }
-        for (int i = 0; i < end && remaining > 0; i++) {
+        for (int i = start; i < end && remaining > 0; i++) {
             if (slots[i] == null) {
                 int count = Math.min(remaining, limit);
                 slots[i] = copyWithCount(stack, count);
@@ -110,9 +123,14 @@ public final class StockMoves {
     }
 
     static void putInPlayer(InventoryPlayer inventory, ItemStack remainder) {
-        int count = Math.min(remainder.stackSize, playerRoom(inventory, remainder));
+        putInPlayer(inventory, remainder, false);
+    }
+
+    static void putInPlayer(InventoryPlayer inventory, ItemStack remainder, boolean mainOnly) {
+        int limit = inventory.getInventoryStackLimit();
+        int count = Math.min(remainder.stackSize, playerRoom(inventory.mainInventory, remainder, limit, mainOnly));
         if (count > 0) {
-            storeInPlayer(inventory.mainInventory, copyWithCount(remainder, count), inventory.getInventoryStackLimit());
+            storeInPlayer(inventory.mainInventory, copyWithCount(remainder, count), limit, mainOnly);
             inventory.markDirty();
             remainder.stackSize -= count;
         }

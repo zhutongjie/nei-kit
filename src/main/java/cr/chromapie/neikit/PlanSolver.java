@@ -50,7 +50,7 @@ final class PlanSolver extends RecipeChainMath {
 
     PlanSolver(List<BookmarkItem> chainItems, Set<RecipeId> collapsedRecipes) {
         super(ChainRecipe.snapshot(chainItems), collapsedRecipes);
-        MaterialChain.restoreSettings(ingredientsByRecipe);
+        MaterialChain.prepareInputs(ingredientsByRecipe);
     }
 
     Plan calculate(ItemStackAmount inventory, ItemStackAmount staged) {
@@ -150,7 +150,8 @@ final class PlanSolver extends RecipeChainMath {
 
     private void addStock(ItemStackAmount stock, int source) {
         for (ItemStack stack : stock.values()) {
-            if (stack != null) initialItems.add(new ChainRecipe.Entry(BookmarkItem.of(source, stack)));
+            BookmarkItem item = MaterialChain.stockItem(source, stack);
+            if (item != null) initialItems.add(item);
         }
     }
 
@@ -191,6 +192,9 @@ final class PlanSolver extends RecipeChainMath {
         allocatingPreparation = item.type == BookmarkItemType.ITEM && item.groupId == PREPARATION_STOCK;
         try {
             long remaining = super.addRequiredAmount(item, amount, maximum, containers);
+            if (amount > remaining && currentInput != null && StackInfo.isFluidDisplayItem(currentInput.itemStack)) {
+                MaterialChain.reserveContainer(item, requiredAmount);
+            }
             if (allocatingPreparation) recordPreparationUse(amount - remaining);
             return remaining;
         } finally {
@@ -338,8 +342,8 @@ final class PlanSolver extends RecipeChainMath {
         }
         if (inputs.isEmpty()) {
             for (BookmarkItem input : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
-                if (input.emptyFactor()) continue;
-                inputs.add(sortVariants(input.permutations.values(), input.getStackSize(input.factor)));
+                if (input.emptyFactor() || StackInfo.isFluidDisplayItem(input.itemStack)) continue;
+                inputs.add(sortVariants(input.permutations.values(), input.factor));
             }
         }
         return inputs;

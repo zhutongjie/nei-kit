@@ -40,6 +40,7 @@ public final class ConfigGuiFactory implements IModGuiFactory {
                     new ConfigElement<>(Settings.file.getCategory(Settings.PREPARATION)),
                     new ConfigElement<>(Settings.file.getCategory(Settings.MACHINES)),
                     recipeTabs(),
+                    new ConfigElement<>(Settings.file.getCategory(Diagnostics.CATEGORY)),
                     new ConfigElement<>(Settings.file.getCategory("lan"))), NeiKit.MOD_ID, false, false, "NEI Kit");
         }
 

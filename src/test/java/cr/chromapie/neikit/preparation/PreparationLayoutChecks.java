@@ -22,10 +22,7 @@ import net.minecraft.inventory.Slot;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.ShapedRecipes;
-import net.minecraftforge.fluids.FluidContainerRegistry;
 import net.minecraftforge.fluids.FluidRegistry;
-import net.minecraftforge.fluids.FluidStack;
-import net.minecraftforge.fluids.ItemFluidContainer;
 import net.minecraftforge.oredict.OreDictionary;
 
 import codechicken.nei.ItemStackAmount;
@@ -82,6 +79,7 @@ public final class PreparationLayoutChecks {
     }
 
     public static void run() {
+        checkMainInventoryTransfers();
         checkBarrel();
         ItemStack[] backpack = new ItemStack[36];
         backpack[0] = new ItemStack(Items.stick);
@@ -216,6 +214,80 @@ public final class PreparationLayoutChecks {
         checkSharedIntermediate();
         checkFluidContainers();
         System.out.println(checks + " preparation checks passed");
+    }
+
+    private static void checkMainInventoryTransfers() {
+        PacketBuffer buffer = new PacketBuffer(Unpooled.buffer());
+        try {
+            PreparationNetwork.Subscribe subscription = new PreparationNetwork.Subscribe();
+            new PreparationNetwork.Subscribe(true).encode(buffer);
+            subscription.decode(buffer);
+            check(subscription.mainOnly && !buffer.isReadable(), "The server receives the player's destination");
+            subscription.decode(buffer);
+            check(!subscription.mainOnly, "Legacy subscriptions keep the vanilla hotbar destination");
+
+            PreparationStock stock = new PreparationStock();
+            stock.expansion.setInventorySlotContents(0, new ItemStack(Blocks.chest));
+            ReflectionHelper.setPrivateValue(PreparationStock.class, stock, true, "mainOnly");
+            InventoryPlayer player = new InventoryPlayer(null);
+            ItemStack[] bag = player.mainInventory;
+            ItemStack iron = new ItemStack(Items.iron_ingot, 8);
+            ItemStack coal = new ItemStack(Items.coal, 4);
+            List<ItemStack> recipe = Arrays.asList(iron, coal);
+            stock.items.setInventorySlotContents(0, iron.copy());
+            stock.items.setInventorySlotContents(1, coal.copy());
+            bag[0] = new ItemStack(Items.iron_ingot, 12);
+            Arrays.fill(bag, 9, 35, new ItemStack(Items.stick, 64));
+            check(!StockMoves.fits(bag, ItemStackAmount.of(recipe), true)
+                    && StockMoves.fits(bag, ItemStackAmount.of(recipe), false)
+                    && !stock.withdraw(player, recipe) && bag[35] == null && bag[0].stackSize == 12 && stock.used() == 2,
+                    "Free hotbar space cannot turn a partial load into an eligible whole round");
+            bag[9] = new ItemStack(Items.iron_ingot, 56);
+            check(stock.withdraw(player, recipe) && stock.used() == 0 && bag[0].stackSize == 12
+                    && bag[1] == null && bag[9].stackSize == 64 && bag[35].stackSize == 4,
+                    "Stack top-up and new stacks both skip hotbar slots");
+            ItemStack extra = iron.copy();
+            StockMoves.putInPlayer(player, extra, true);
+            check(extra.stackSize == 8 && bag[0].stackSize == 12, "Fill and shift transfer leave overflow in preparation");
+            StockMoves.putInPlayer(player, extra, false);
+            check(extra.stackSize == 0 && bag[0].stackSize == 20, "Turning off the setting restores hotbar merges");
+            ItemStack result = new ItemStack(Items.minecart);
+            ItemStack mold = new ItemStack(Items.brick);
+            RecipeId recipeId = recipe(result, iron, coal, mold);
+            List<BookmarkItem> chain = Arrays.asList(result(recipeId, result), ingredient(recipeId, iron, 8),
+                    ingredient(recipeId, coal, 4), ingredient(recipeId, mold, 0));
+            bag[10] = mold;
+            stock.items.setInventorySlotContents(2, new ItemStack(Items.iron_ingot, 5));
+            int[] counts = new Demand(chain, Collections.emptySet()).depositCounts(bag, stock.slots());
+            check(counts[0] == 3 && counts[26] == 4 && Arrays.stream(counts).sum() == 7,
+                    "Tree deposits credit existing stock and skip spare tools and unrelated materials");
+            PreparationNetwork.Deposit request = new PreparationNetwork.Deposit(4, 823L, bag, counts);
+            request.encode(buffer);
+            PreparationNetwork.Deposit packet = new PreparationNetwork.Deposit();
+            packet.decode(buffer);
+            check(!buffer.isReadable() && packet.syncId == 823L && Arrays.equals(counts, packet.counts),
+                    "The deposit packet preserves each backpack slot and the stock revision");
+            bag[35].setStackDisplayName("changed NBT");
+            check(stock.deposit(bag, packet.counts, packet.expected) < 0 && bag[9].stackSize == 64
+                    && stock.items.getStackInSlot(2).stackSize == 5, "A stale last stack rejects the entire deposit");
+            bag[35] = coal.copy();
+            check(stock.deposit(bag, packet.counts, packet.expected) == 7 && bag[9].stackSize == 61
+                    && bag[0].stackSize == 20 && bag[10] == mold && bag[35] == null
+                    && stock.items.getStackInSlot(2).stackSize == 8, "Deposit transfers only the specified main slots");
+            check(stock.deposit(bag, packet.counts, packet.expected) < 0, "Replaying a deposit cannot duplicate stock");
+            for (int i = 0; i < 27; i++) stock.items.setInventorySlotContents(i, new ItemStack(Items.coal, 64));
+            stock.items.setInventorySlotContents(26, new ItemStack(Items.iron_ingot, 62));
+            counts[0] = 61;
+            counts[26] = 0;
+            request = new PreparationNetwork.Deposit(0, 1, bag, counts);
+            check(stock.deposit(bag, counts, request.expected) == 2 && bag[9].stackSize == 59
+                    && stock.items.getStackInSlot(26).stackSize == 64 && stock.used() == 27,
+                    "A nearly full stock accepts partial stacks and leaves the rest in place");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            buffer.release();
+        }
     }
 
     private static void checkChainInventory() {
@@ -459,14 +531,9 @@ public final class PreparationLayoutChecks {
                 "Missing water buckets are counted as containers instead of millibuckets");
     }
 
-    public static void checkFluidShares(ItemStack can, MachineFluids fluids) {
+    public static void checkFluidShares(ItemStack can, MachineFluids fluids, ItemStack filledCell) {
         ItemStack water = ItemFluidDisplay.createStack(FluidRegistry.WATER, 1);
         ItemStack iron = new ItemStack(Items.iron_ingot);
-        Item cell = new ItemFluidContainer(0, 1000);
-        Item.itemRegistry.addObject(23101, "neikit:test_cell", cell);
-        ItemStack filledCell = new ItemStack(cell);
-        FluidContainerRegistry.registerFluidContainer(new FluidStack(FluidRegistry.WATER, 1000), filledCell,
-                new ItemStack(cell, 1, 1));
         ItemStack ice = new ItemStack(Blocks.ice);
         ItemStack snow = new ItemStack(Blocks.snow);
         RecipeId first = RecipeId.of(ice, "mixer", Collections.singletonList(water));
@@ -517,6 +584,15 @@ public final class PreparationLayoutChecks {
         check(page[0].fluidUse == 1000 && step.missing(page[0].variant) == 500
                         && page[1].fluidUse == 0 && step.missing(page[1].variant) == 0,
                 "A physical cell and tank water in the same recipe retain separate counts and units");
+        ItemStack[] bag = new ItemStack[36];
+        bag[9] = can;
+        bag[10] = StockMoves.copyWithCount(filledCell, 3);
+        RecipeId cellsOnly = recipe(snow, filledCell);
+        demand = new Demand(Arrays.asList(result(cellsOnly, snow), ingredient(cellsOnly, filledCell, 2)),
+                Collections.emptySet());
+        int[] deposit = demand.depositCounts(bag, new ItemStack[] {new ItemStack(Items.water_bucket)});
+        check(deposit[0] == 0 && deposit[1] == 2,
+                "Deposit just the two requested cells even with water in other containers on both sides");
     }
 
     private static void checkFinalRecipeMaterials() {

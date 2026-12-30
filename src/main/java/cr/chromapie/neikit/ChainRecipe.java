@@ -2,6 +2,7 @@ package cr.chromapie.neikit;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -59,9 +60,27 @@ final class ChainRecipe extends RecipeId {
 
         private Entry(BookmarkItem original, long count, RecipeId recipe, int hash) {
             super(original.groupId, count, original.factor, original.chance, original.itemStack,
-                    original.permutations, recipe, original.type);
+                    variants(original), recipe, original.type);
             stackHash = hash;
             neiHash = super.hashCode();
+        }
+
+        // NEI keys filled containers and fluid displays by the same fluid name and tag.
+        // Keep the recipe's own stack when a different form displaced it under that key.
+        private static Map<String, ItemStack> variants(BookmarkItem original) {
+            ItemStack primary = original.itemStack;
+            if (original instanceof Entry || original.type != BookmarkItemType.INGREDIENT) return original.permutations;
+            boolean display = StackInfo.isFluidDisplayItem(primary);
+            if (!display && !StackInfo.isFluidContainer(primary)) return original.permutations;
+            Map<String, ItemStack> result = new LinkedHashMap<>(original.permutations);
+            result.values().removeIf(stack -> StackInfo.isFluidDisplayItem(stack) != display);
+            result.putAll(Builder.generatePermutations(primary));
+            return result;
+        }
+
+        @Override
+        public boolean containsItems(BookmarkItem input) {
+            return super.containsItems(input) && MaterialChain.matchesForm(this, input);
         }
 
         @Override
@@ -87,10 +106,11 @@ final class ChainRecipe extends RecipeId {
         Map<RecipeId, RecipeId> recipes = new IdentityHashMap<>();
         List<BookmarkItem> result = new ArrayList<>(items.size());
         for (BookmarkItem item : items) {
-            if (item.recipeId == null || item.recipeId.getClass() != RecipeId.class) {
+            if (item.recipeId == null || item instanceof Entry) {
                 result.add(item);
             } else {
                 RecipeId recipe = recipes.computeIfAbsent(item.recipeId, original -> {
+                    if (original.getClass() != RecipeId.class) return original;
                     ChainRecipe indexed = new ChainRecipe(original);
                     // Custom NEI converters may not preserve a recipe through normalization.
                     return original.equals(indexed) ? indexed : original;

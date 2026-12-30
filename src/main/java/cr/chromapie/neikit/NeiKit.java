@@ -1,5 +1,7 @@
 package cr.chromapie.neikit;
 
+import net.minecraftforge.common.config.Configuration;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -19,9 +21,16 @@ public final class NeiKit {
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
+        Diagnostics.initialize(event.getModConfigurationDirectory(), event.getSide().name());
+        if (event.getSide().isServer()) {
+            Configuration config = new Configuration(event.getSuggestedConfigurationFile());
+            Diagnostics.configure(config);
+            if (config.hasChanged()) config.save();
+        }
         MachineProbeNetwork network = new MachineProbeNetwork(Loader.isModLoaded("gregtech"));
         FMLCommonHandler.instance().bus().register(network);
         if (Loader.isModLoaded("modularui2")) Preparation.initialize();
         if (event.getSide().isClient()) ClientTracker.initialize(event.getSuggestedConfigurationFile(), network);
+        Diagnostics.info("Loaded preparation=" + Preparation.enabled + " gregtech=" + Loader.isModLoaded("gregtech"));
     }
 }

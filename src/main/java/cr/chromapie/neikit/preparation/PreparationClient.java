@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -47,6 +48,7 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 import cpw.mods.fml.common.network.FMLNetworkEvent;
 import cpw.mods.fml.relauncher.Side;
 import cr.chromapie.neikit.Backpack;
+import cr.chromapie.neikit.Diagnostics;
 import cr.chromapie.neikit.InputAllocation.Hint;
 import cr.chromapie.neikit.MachineFluids;
 
@@ -59,10 +61,13 @@ public final class PreparationClient {
     private static volatile NetworkManager remote;
     private static volatile PreparationInventory stock = EMPTY;
     private static volatile long version;
+    private static volatile long syncId;
     private static ItemStack[] incoming;
     private static NetworkManager subscribed;
     private static PreparationButton button;
     private static Supplier<PullPriority> priority;
+    private static BooleanSupplier mainOnly;
+    private static boolean sentMainOnly;
     private static final PreparationReadiness READINESS = new PreparationReadiness();
     private static long treeRevision;
     private static PendingRecipe pendingRecipe;
@@ -113,8 +118,9 @@ public final class PreparationClient {
 
     private PreparationClient() {}
 
-    public static void initialize(Supplier<PullPriority> preferred, Runnable cycle) {
+    public static void initialize(Supplier<PullPriority> preferred, Runnable cycle, BooleanSupplier mainInventoryOnly) {
         priority = preferred;
+        mainOnly = mainInventoryOnly;
         button = new PreparationButton(preferred, cycle);
         FMLCommonHandler.instance().bus().register(new Events());
         PreparationCrafting crafting = new PreparationCrafting();
@@ -202,6 +208,7 @@ public final class PreparationClient {
     }
 
     public static void notice(String key) {
+        Diagnostics.detail("Preparation notice=" + key);
         GuiScreen gui = Minecraft.getMinecraft().currentScreen;
         if (gui instanceof PreparationScreen) ((PreparationScreen) gui).notice(key);
     }
@@ -337,6 +344,44 @@ public final class PreparationClient {
                 gui.mc.thePlayer.inventory.mainInventory))) oversizedRequest(gui.mc);
     }
 
+    public static boolean deposit(boolean recipeOnly) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.thePlayer == null || !mc.thePlayer.isEntityAlive() || !available()
+                || mc.thePlayer.inventory.getItemStack() != null) return false;
+        net.minecraft.inventory.Container open = mc.thePlayer.openContainer;
+        if (open != mc.thePlayer.inventoryContainer && !(open instanceof PreparationContainer)) return false;
+        if (syncId == 0) return depositNotice(mc, "deposit_unsupported");
+        if (stock == EMPTY) return depositNotice(mc, "deposit_full");
+        if (!TAKES.isEmpty() || pendingRecipe != null) return depositNotice(mc, "pending");
+        ItemStack[] inventory = mc.thePlayer.inventory.mainInventory;
+        if (Backpack.size(inventory) < Backpack.SIZE) return false;
+        int[] amounts;
+        if (recipeOnly) {
+            amounts = READINESS.depositCounts(inventory, stock.slots);
+            if (amounts == null) return depositNotice(mc, "select_tree");
+        } else {
+            amounts = new int[Backpack.SIZE - Backpack.HOTBAR];
+            for (int i = 0; i < amounts.length; i++) {
+                ItemStack stack = inventory[Backpack.HOTBAR + i];
+                if (stack != null) amounts[i] = stack.stackSize;
+            }
+        }
+        if (Arrays.stream(amounts).noneMatch(amount -> amount > 0)) return depositNotice(mc, "deposit_empty");
+        Diagnostics.info("Deposit request recipeOnly=" + recipeOnly + " count=" + Arrays.stream(amounts).sum()
+                + " sync=" + syncId);
+        if (!PreparationNetwork.send(new PreparationNetwork.Deposit(open.windowId, syncId, inventory, amounts))) {
+            oversizedRequest(mc);
+        }
+        return true;
+    }
+
+    private static boolean depositNotice(Minecraft mc, String key) {
+        Diagnostics.info("Deposit skipped reason=" + key);
+        if (mc.currentScreen instanceof PreparationScreen) notice(key);
+        else mc.thePlayer.addChatMessage(new ChatComponentTranslation("neikit.preparation." + key));
+        return true;
+    }
+
     public static boolean pullRound(GuiContainer gui, ItemStackAmount requested, RecipeId recipe,
             ItemStackAmount carried, ItemStackAmount staged) {
         if (!available() || gui.mc.thePlayer.inventory.getItemStack() != null) return false;
@@ -374,6 +419,7 @@ public final class PreparationClient {
         for (PreparationNetwork.SlotUpdate change : reply.slots) incoming[change.index] = change.stack;
         if (reply.last) {
             stock = reply.capacity == 0 ? EMPTY : new PreparationInventory(incoming);
+            syncId = reply.syncId;
             incoming = null;
             version++;
         }
@@ -389,6 +435,7 @@ public final class PreparationClient {
     }
 
     private static void oversizedRequest(Minecraft mc) {
+        Diagnostics.info("Preparation request_too_large");
         mc.func_152344_a(() -> mc.thePlayer.addChatMessage(
                 new ChatComponentTranslation("neikit.preparation.request_too_large")));
     }
@@ -445,10 +492,17 @@ public final class PreparationClient {
             if (event.phase != TickEvent.Phase.START) return;
             Minecraft mc = Minecraft.getMinecraft();
             NetworkManager connection = mc.thePlayer != null && available() ? remote : null;
+            if (connection != null && (subscribed != connection || sentMainOnly != mainOnly.getAsBoolean())) {
+                sentMainOnly = mainOnly.getAsBoolean();
+                PreparationNetwork.send(new PreparationNetwork.Subscribe(sentMainOnly));
+            }
             if (subscribed == connection) {
                 if (connection != null && pendingRecipe != null) {
-                    if (Minecraft.getSystemTime() > pendingRecipe.deadline) pendingRecipe = null;
-                    else if (pendingRecipe.received(mc)) {
+                    if (Minecraft.getSystemTime() > pendingRecipe.deadline) {
+                        Diagnostics.info("Withdrawal timeout");
+                        pendingRecipe = null;
+                    } else if (pendingRecipe.received(mc)) {
+                        Diagnostics.info("Withdrawal confirmed types=" + pendingRecipe.requested.size());
                         extracted = pendingRecipe.recipe;
                         extractedItems = pendingRecipe.requested;
                         pendingRecipe = null;
@@ -460,11 +514,11 @@ public final class PreparationClient {
             clearExtractedRecipe();
             subscribed = connection;
             stock = EMPTY;
+            syncId = 0;
             incoming = null;
             version++;
             TAKES.clear();
             READINESS.update(null, null, -1, treeRevision, MachineFluids.EMPTY);
-            if (connection != null) PreparationNetwork.send(PreparationNetwork.Subscribe.INSTANCE);
         }
     }
 

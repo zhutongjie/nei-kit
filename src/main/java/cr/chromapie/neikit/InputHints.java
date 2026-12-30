@@ -70,10 +70,13 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
     private GuiContainer screen;
     private KeyBinding sortKey;
     private KeyBinding openKey;
+    private KeyBinding depositKey;
 
     void registerPreparationKeys() {
         openKey = new KeyBinding("neikit.preparation.open", Keyboard.KEY_NONE, "key.categories.neikit");
         ClientRegistry.registerKeyBinding(openKey);
+        depositKey = new KeyBinding("neikit.preparation.deposit", Keyboard.KEY_NONE, "key.categories.neikit");
+        ClientRegistry.registerKeyBinding(depositKey);
         sortKey = new KeyBinding("neikit.preparation.sort", Keyboard.KEY_NONE, "key.categories.neikit");
         ClientRegistry.registerKeyBinding(sortKey);
         // Handle a bound recipe key before NEI's own recipe lookup. Unhandled keys pass through.
@@ -84,29 +87,41 @@ public final class InputHints implements IContainerDrawHandler, IContainerInputH
         return sortKey != null && sortKey.getKeyCode() != Keyboard.KEY_NONE;
     }
 
-    void pollOpenKey(Minecraft mc) {
-        if (openKey == null || !openKey.isPressed()) return;
-        // Consume queued repeats even when a screen is open so closing it cannot reopen it.
-        while (openKey.isPressed()) {}
-        if (mc.currentScreen == null && openKey.getKeyCode() != Keyboard.KEY_NONE) PreparationClient.open();
+    private static boolean pressed(KeyBinding key) {
+        if (key == null || !key.isPressed()) return false;
+        // Drain repeats in a GUI too, so closing it cannot trigger a second transfer.
+        while (key.isPressed()) {}
+        return key.getKeyCode() != Keyboard.KEY_NONE;
     }
 
-    private boolean openFromContainer(GuiContainer gui, int code) {
-        return code != Keyboard.KEY_NONE && code == openKey.getKeyCode() && gui.mc.currentScreen == gui
-                && codechicken.nei.LayoutManager.getInputFocused() == null && PreparationClient.open();
+    void pollPreparationKeys(Minecraft mc) {
+        boolean open = pressed(openKey);
+        boolean deposit = pressed(depositKey);
+        if (mc.currentScreen != null) return;
+        if (open) PreparationClient.open();
+        else if (deposit) PreparationClient.deposit(Settings.depositRecipeOnly);
+    }
+
+    private boolean containerKey(GuiContainer gui, int code) {
+        if (gui.mc.currentScreen != gui || codechicken.nei.LayoutManager.getInputFocused() != null) return false;
+        if (code == openKey.getKeyCode()) return PreparationClient.open();
+        if (code == depositKey.getKeyCode() && (gui instanceof GuiInventory || PreparationClient.isPreparationScreen(gui))) {
+            return PreparationClient.deposit(Settings.depositRecipeOnly);
+        }
+        return code == sortKey.getKeyCode() && sort(gui);
     }
 
     @Override
     public boolean keyTyped(GuiContainer gui, char key, int code) {
         if (code <= 0 || Keyboard.isRepeatEvent()) return false;
-        return openFromContainer(gui, code) || code == sortKey.getKeyCode() && sort(gui);
+        return containerKey(gui, code);
     }
 
     @Override
     public boolean mouseClicked(GuiContainer gui, int x, int y, int button) {
         if (button < 0 || button >= 100) return false;
         int code = button - 100;
-        return openFromContainer(gui, code) || code == sortKey.getKeyCode() && sort(gui);
+        return containerKey(gui, code);
     }
 
     private boolean sort(GuiContainer gui) {

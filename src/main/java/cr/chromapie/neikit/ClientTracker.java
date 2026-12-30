@@ -75,7 +75,8 @@ public final class ClientTracker {
 
     static void initialize(File config, MachineProbeNetwork network) {
         Settings.initialize(config);
-        if (Preparation.enabled) PreparationClient.initialize(() -> Settings.pullPriority, Settings::cyclePullPriority);
+        if (Preparation.enabled) PreparationClient.initialize(() -> Settings.pullPriority, Settings::cyclePullPriority,
+                () -> Settings.mainInventoryOnly);
         new ClientTracker(network).register();
     }
 
@@ -171,6 +172,7 @@ public final class ClientTracker {
                 try {
                     lan.start(port);
                 } catch (IOException e) {
+                    Diagnostics.failure("LAN sharing", e);
                     NeiKit.LOG.warn("Could not start crafting-plan sharing on port {}", port, e);
                 }
             }
@@ -195,7 +197,7 @@ public final class ClientTracker {
             return;
         }
         Minecraft mc = Minecraft.getMinecraft();
-        InputHints.INSTANCE.pollOpenKey(mc);
+        InputHints.INSTANCE.pollPreparationKeys(mc);
         if (pendingScreen != null) {
             Runnable open = pendingScreen;
             pendingScreen = null;

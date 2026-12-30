@@ -31,15 +31,20 @@ public class MaterialChain extends RecipeChainMath {
 
     public MaterialChain(List<BookmarkItem> chain, Set<RecipeId> collapsed) {
         super(ChainRecipe.snapshot(chain), collapsed);
-        restoreSettings(ingredientsByRecipe);
+        prepareInputs(ingredientsByRecipe);
         for (BookmarkItem input : recipeIngredients) {
             if (!input.emptyFactor() && StackInfo.isFluidDisplayItem(input.itemStack)) {
                 fluidHandlers.add(input.recipeId.getHandlerName());
             }
         }
+    }
+
+    // Allocate required items first. Only the remaining containers may supply tank inputs.
+    static void prepareInputs(Map<RecipeId, List<BookmarkItem>> definitions) {
+        restoreSettings(definitions);
         Comparator<BookmarkItem> order = Comparator.comparing((BookmarkItem item) -> StackInfo.isFluidDisplayItem(item.itemStack))
                 .thenComparingInt(item -> item.permutations.size());
-        ingredientsByRecipe.values().forEach(inputs -> inputs.sort(order));
+        definitions.values().forEach(inputs -> inputs.sort(order));
     }
 
     // Condensed NEI trees can omit settings from the bookmark rows. Restore them
@@ -131,15 +136,31 @@ public class MaterialChain extends RecipeChainMath {
     }
 
     private void addStock(ItemStack stack, int group) {
-        if (stack == null || stack.stackSize <= 0 || StackInfo.isFluidDisplayItem(stack)) return;
-        initialItems.add(StackInfo.isFluidContainer(stack) ? new StoredItem(group, stack)
-                : new ChainRecipe.Entry(BookmarkItem.of(group, stack)));
+        BookmarkItem item = stockItem(group, stack);
+        if (item != null) initialItems.add(item);
+    }
+
+    static BookmarkItem stockItem(int group, ItemStack stack) {
+        if (stack == null || stack.stackSize <= 0 || StackInfo.isFluidDisplayItem(stack)) return null;
+        return StackInfo.isFluidContainer(stack) ? new StoredItem(group, stack)
+                : new ChainRecipe.Entry(BookmarkItem.of(group, stack));
+    }
+
+    public static boolean matchesForm(BookmarkItem source, BookmarkItem input) {
+        if (source.type == BookmarkItemType.RESULT
+                && StackInfo.isFluidDisplayItem(source.itemStack) != StackInfo.isFluidDisplayItem(input.itemStack)) return false;
+        return acceptsContainer(input, source.itemStack);
     }
 
     public static boolean acceptsContainer(BookmarkItem input, ItemStack stack) {
         if (!StackInfo.isFluidContainer(input.itemStack)) return true;
+        if (StackInfo.isFluidDisplayItem(stack)) return false;
+        if (StackInfo.equalItemAndNBT(input.itemStack, stack, true)) return true;
         for (ItemStack variant : input.permutations.values()) {
-            if (StackInfo.equalItemAndNBT(variant, stack, true)) return true;
+            if (variant == input.itemStack || !StackInfo.equalItemAndNBT(variant, stack, true)) continue;
+            // A same-fluid key may have overwritten the required item in a native NEI bookmark.
+            FluidStack primary = StackInfo.getFluid(input.itemStack);
+            return primary == null || !primary.isFluidEqual(StackInfo.getFluid(variant));
         }
         return false;
     }
@@ -212,12 +233,17 @@ public class MaterialChain extends RecipeChainMath {
             if (item.groupId <= SOURCE && current.type == BookmarkItemType.INGREDIENT) {
                 usedFluid(SOURCE - item.groupId, current, amount - remaining);
             }
-            long used = requiredAmount.get(item);
-            if (used % item.fluidCellAmount != 0 && !((StoredItem) item).canShare()) {
-                requiredAmount.put(item, item.getStackSize(used) * item.fluidCellAmount);
-            }
+            reserveContainer(item, requiredAmount);
         }
         return remaining;
+    }
+
+    static void reserveContainer(BookmarkItem item, Map<BookmarkItem, Long> required) {
+        if (!(item instanceof StoredItem)) return;
+        long used = required.getOrDefault(item, 0L);
+        if (used % item.fluidCellAmount != 0 && !((StoredItem) item).canShare()) {
+            required.put(item, item.getStackSize(used) * item.fluidCellAmount);
+        }
     }
 
     protected void usedFluid(int slot, BookmarkItem input, long amount) {}

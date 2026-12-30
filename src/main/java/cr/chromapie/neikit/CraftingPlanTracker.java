@@ -30,6 +30,7 @@ final class CraftingPlanTracker {
     private long preparationVersion;
     private String language;
     private RecipeId extracted;
+    private String loggedPlan;
 
     boolean isComplete() {
         return calculated == Plan.COMPLETE;
@@ -49,6 +50,7 @@ final class CraftingPlanTracker {
         extracted = null;
         calculated = null;
         chain = Collections.emptyList();
+        loggedPlan = null;
         positions = Collections.emptyList();
         collapsed = Collections.emptySet();
     }
@@ -120,6 +122,7 @@ final class CraftingPlanTracker {
         if (calculated == null || !currentLanguage.equals(language)) {
             language = currentLanguage;
             calculated = solver.calculate(inventory, staged, extracted);
+            if (Diagnostics.detailed()) logPlan(calculated);
             if (extracted != null && !extracted.equals(calculated.preview)) {
                 PreparationClient.clearExtractedRecipe();
                 extracted = null;
@@ -130,6 +133,35 @@ final class CraftingPlanTracker {
         }
         // The caller publishes inventory changes immediately and periodically refreshes the tree.
         return scheduled || isComplete() ? calculated : null;
+    }
+
+    private void logPlan(Plan plan) {
+        Plan.Step step = plan.focusedStep();
+        if (step == null) {
+            for (Plan.Step candidate : plan.displaySteps) {
+                if (candidate.recipeId != null) {
+                    step = candidate;
+                    break;
+                }
+            }
+        }
+        StringBuilder text = new StringBuilder("Tracker state=").append(plan.state)
+                .append(" steps=").append(plan.displaySteps.size()).append(" focused=").append(plan.preview != null);
+        if (step != null) {
+            text.append(" machine=").append(step.handlerId).append(" output=").append(Diagnostics.item(step.recipeId.getResult()))
+                    .append(" status=").append(step.status).append(" carried=").append(step.carriedCrafts)
+                    .append('/').append(step.crafts);
+            for (MachineReadiness.Demand input : step.machineDemands) {
+                if (text.length() > 1900) break;
+                if (input.originalFluid == null) text.append(" item=").append(Diagnostics.item(input.originalItem));
+                else text.append(" fluid_mB=").append(input.originalFluid.getFluid().getName());
+                text.append(" required=").append(input.requested).append(" staged=").append(input.staged)
+                        .append(" missing=").append(input.shortfall);
+            }
+        }
+        String summary = text.toString();
+        if (!summary.equals(loggedPlan)) Diagnostics.detail(summary);
+        loggedPlan = summary;
     }
 
     private boolean sameChain(Map<Integer, BookmarkItem> current, List<Integer> keys) {

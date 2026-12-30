@@ -7,6 +7,7 @@ import java.util.List;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.init.Blocks;
 import net.minecraft.inventory.InventoryBasic;
 import net.minecraft.inventory.InventoryCrafting;
@@ -24,6 +25,8 @@ import net.minecraftforge.oredict.OreDictionary;
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
+import cr.chromapie.neikit.Backpack;
+import cr.chromapie.neikit.Diagnostics;
 
 final class PreparationStock implements IExtendedEntityProperties {
     private static final String KEY = "neikit.preparation";
@@ -62,6 +65,8 @@ final class PreparationStock implements IExtendedEntityProperties {
     private int occupied;
     private int sentCapacity;
     private boolean subscribed;
+    private boolean mainOnly;
+    long syncId;
     private boolean resetSync = true;
     private ItemStack[] syncedSlots;
     private int storedNotice;
@@ -125,15 +130,52 @@ final class PreparationStock implements IExtendedEntityProperties {
         }
     }
 
+    /** Move only server-owned stacks. Validate the entire selection before changing any slot. */
+    int deposit(ItemStack[] inventory, int[] counts, ItemStack[] expected) {
+        if (inventory.length < Backpack.SIZE || counts.length != Backpack.SIZE - Backpack.HOTBAR
+                || expected.length != counts.length) return -1;
+        for (int i = 0; i < counts.length; i++) {
+            if (counts[i] == 0) continue;
+            ItemStack stack = inventory[Backpack.HOTBAR + i];
+            if (stack == null || counts[i] < 0 || counts[i] > stack.stackSize
+                    || !ItemStack.areItemStacksEqual(stack, expected[i])) return -1;
+        }
+        int moved = 0;
+        for (int i = 0; i < counts.length; i++) {
+            if (counts[i] == 0) continue;
+            int slot = Backpack.HOTBAR + i;
+            ItemStack stack = inventory[slot];
+            ItemStack remainder = StockMoves.copyWithCount(stack, counts[i]);
+            store(remainder);
+            int accepted = counts[i] - remainder.stackSize;
+            if (accepted == 0) continue;
+            inventory[slot] = accepted == stack.stackSize ? null : StockMoves.copyWithCount(stack, stack.stackSize - accepted);
+            moved += accepted;
+        }
+        return moved;
+    }
+
     void transferToPlayer(EntityPlayer player, boolean dropOverflow) {
-        for (int i = 0; i < SIZE; i++) transferSlotToPlayer(player, i, Integer.MAX_VALUE, dropOverflow);
+        int moved = 0;
+        for (int i = 0; i < SIZE; i++) moved += transferSlotToPlayer(player, i, Integer.MAX_VALUE, dropOverflow);
+        Diagnostics.info("Bulk withdrawal count=" + moved + " mainOnly=" + mainOnly + " dropOverflow=" + dropOverflow);
     }
 
     void transferToPlayer(EntityPlayer player, Iterable<ItemStack> requests) {
-        ItemStack[] inventory = player.inventory.mainInventory.clone();
-        ItemStack[] available = slots().clone();
+        if (withdraw(player.inventory, requests)) player.inventory.markDirty();
+    }
+
+    // Commit both snapshots together, only after the complete recipe fits and still exists.
+    boolean withdraw(InventoryPlayer player, Iterable<ItemStack> requests) {
+        ItemStack[] inventory = player.mainInventory.clone();
+        ItemStack[] available = slots();
+        int moved = 0;
         for (ItemStack request : requests) {
-            if (!StockMoves.storeInPlayer(inventory, request, player.inventory.getInventoryStackLimit())) return;
+            if (request == null || request.stackSize <= 0) return false;
+            if (!StockMoves.storeInPlayer(inventory, request, player.getInventoryStackLimit(), mainOnly)) {
+                Diagnostics.info("Withdrawal rejected no_room mainOnly=" + mainOnly);
+                return false;
+            }
             int remaining = request.stackSize;
             for (int i = 0; i < available.length && remaining > 0; i++) {
                 ItemStack stack = available[i];
@@ -142,16 +184,18 @@ final class PreparationStock implements IExtendedEntityProperties {
                 remaining -= count;
                 available[i] = count == stack.stackSize ? null : StockMoves.copyWithCount(stack, stack.stackSize - count);
             }
-            if (remaining != 0) return;
-        }
-        for (ItemStack request : requests) {
-            int remaining = Math.min(request.stackSize, StockMoves.playerRoom(player.inventory, request));
-            for (int i = 0; i < SIZE && remaining > 0; i++) {
-                if (StockMoves.sameItem(request, items.getStackInSlot(i))) {
-                    remaining -= transferSlotToPlayer(player, i, remaining, false);
-                }
+            if (remaining != 0) {
+                Diagnostics.info("Withdrawal rejected stock_changed missing=" + remaining);
+                return false;
             }
+            moved += request.stackSize;
         }
+        for (int i = 0; i < available.length; i++) {
+            if (available[i] != items.getStackInSlot(i)) items.setInventorySlotContents(i, available[i]);
+        }
+        System.arraycopy(inventory, 0, player.mainInventory, 0, inventory.length);
+        Diagnostics.info("Withdrawal committed count=" + moved + " mainOnly=" + mainOnly);
+        return true;
     }
 
     int transferSlotToPlayer(EntityPlayer player, int index, int limit, boolean dropOverflow) {
@@ -159,7 +203,7 @@ final class PreparationStock implements IExtendedEntityProperties {
         if (current == null) return 0;
         int count = Math.min(limit, current.stackSize);
         ItemStack remainder = StockMoves.copyWithCount(current, count);
-        StockMoves.putInPlayer(player.inventory, remainder);
+        StockMoves.putInPlayer(player.inventory, remainder, mainOnly);
         if (dropOverflow && remainder.stackSize > 0 && StockMoves.dropOverflow(player, remainder)) {
             remainder.stackSize = 0;
         }
@@ -197,7 +241,7 @@ final class PreparationStock implements IExtendedEntityProperties {
         }
         if (held != null) return 0;
         if (mode == 1) return transferSlotToPlayer(player, index, amount, false);
-        if (mode == 2 && button >= 0 && button < 9) {
+        if (mode == 2 && !mainOnly && button >= 0 && button < 9) {
             ItemStack hotbar = player.inventory.getStackInSlot(button);
             if (hotbar == null) {
                 player.inventory.setInventorySlotContents(button, items.decrStackSize(index, amount));
@@ -232,7 +276,8 @@ final class PreparationStock implements IExtendedEntityProperties {
         }
     }
 
-    void subscribe(EntityPlayerMP player) {
+    void subscribe(EntityPlayerMP player, boolean mainOnly) {
+        this.mainOnly = mainOnly;
         subscribed = true;
         sentRevision = -1;
         resetSync = true;
@@ -292,7 +337,7 @@ final class PreparationStock implements IExtendedEntityProperties {
         }
         int capacity = capacity();
         if (!resetSync && sentCapacity == capacity && changes.isEmpty()) return;
-        PreparationNetwork.sendStock(player, capacity, changes, resetSync);
+        PreparationNetwork.sendStock(player, capacity, changes, resetSync, ++syncId);
         sentCapacity = capacity;
         resetSync = false;
     }
@@ -350,6 +395,7 @@ final class PreparationStock implements IExtendedEntityProperties {
             previous.saveNBTData(saved);
             replacement.loadNBTData(saved);
             replacement.subscribed = previous.subscribed;
+            replacement.mainOnly = previous.mainOnly;
         }
 
         @SubscribeEvent
